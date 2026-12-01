@@ -1175,6 +1175,7 @@ async function api(method,path,body){
 }
 let _cachedJournals={},_cachedBadges={},_cachedMilestones={},_cachedRiskPlan={},_cachedSettings={};
 let _allTrades=[],_accounts=[],_payouts=[],curAccount=null;
+const ACCOUNTS_ON=false;
 let _cachedStudents=[],_studentsLoaded=false,_cachedStudentDetail={},_stuCalY={},_stuCalM={};
 let _dataLoaded=false;
 let _loadError='',_reloadQueued=false,_updTries=0;
@@ -1193,7 +1194,8 @@ async function loadAllData(){
   _cachedMilestones=val(3,{})||{};
   _cachedRiskPlan=val(4,{})||{};
   _cachedSettings=val(5,{})||{};
-  _accounts=val(6,[])||[];
+  // Manual account setup is switched off until accounts can be linked by login.
+  _accounts=ACCOUNTS_ON?(val(6,[])||[]):[];
   _payouts=val(7,[])||[];
   _ots=val(8,null);
   applyAcctFilter();
@@ -1597,7 +1599,6 @@ function renderCoachChips(){
     const worst=Object.entries(dow).sort((a,b)=>a[1]-b[1])[0];
     if(worst&&worst[1]<0)chips.push('Why do I lose money on '+['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'][worst[0]]+'?');
     chips.push('Audit my last 10 trades');
-    chips.push('When should I take a withdrawal?');
   }else chips.push('Help me get set up');
   c.innerHTML=chips.map(q=>{
     if(q.startsWith('DEBRIEF::'))return`<button class="coach-chip debrief" onclick="document.getElementById('coachInput').value='Let\'s debrief my day';sendCoach()">${q.slice(9)}</button>`;
@@ -3860,11 +3861,6 @@ function rSettings(el){
     </div>
 
     <div class="card" style="margin-bottom:16px">
-      <div style="font-size:15px;font-weight:700;margin-bottom:4px">Prop Firm Accounts</div>
-      ${propAccountsHTML()}
-    </div>
-
-    <div class="card" style="margin-bottom:16px">
       <div style="font-size:15px;font-weight:700;margin-bottom:4px">What Delta knows about you</div>
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px">Everything Delta has saved about you — your profile, playbook, commitments, and flags. Remove anything that's wrong or outdated.</div>
       <div id="coachMemList" style="font-size:13px;color:var(--text-muted)">Loading…</div>
@@ -4533,12 +4529,12 @@ function renderImportPreview(rts,fileCount,problems){
   if(gkeys.length>1||gkeys.some(k=>groups[k].matched)){
     h+='<div class="imp-accts">'+gkeys.map(label=>{const g=groups[label];
       return`<div class="imp-acct${g.matched?' ok':''}"><span class="imp-acct-nm">${g.matched?'✓ ':''}${esc(label)}</span><span class="imp-acct-meta">${g.n} trade${g.n!==1?'s':''} · <strong style="color:${g.p>=0?'var(--green)':'var(--red)'}">${f$(g.p)}</strong></span></div>`}).join('')+'</div>';
-    if(gkeys.some(k=>!groups[k].matched))h+='<div class="imp-hint">Unmatched trades import to the account you have selected. To auto-route them, add the broker account ID in Settings.</div>';
+    if(ACCOUNTS_ON&&gkeys.some(k=>!groups[k].matched))h+='<div class="imp-hint">Unmatched trades import to the account you have selected. To auto-route them, add the broker account ID in Settings.</div>';
   }
   // An account the journal has never seen. Offer to create it rather than filing
   // the trades away silently — this is where a prop account gets set up.
   const unknown=[...new Set(rts.map(t=>t.brokerAccount).filter(Boolean))].filter(id=>!acctNameForBroker(id));
-  if(unknown.length){
+  if(ACCOUNTS_ON&&unknown.length){
     h+='<div class="imp-new">'+unknown.map(id=>{
       const f=firmFromBrokerId(id);
       const n=rts.filter(t=>t.brokerAccount===id).length;
