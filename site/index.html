@@ -1823,14 +1823,15 @@ function stuDiscordHTML(s){
   let h='<div class="stu-dc" onclick="event.stopPropagation()"><div class="stu-dc-t">1:1 channel check-ins</div>';
   if(s.discordLinked){
     const ln=s.lastNudge?s.lastNudge.split(' '):null;
-    h+='<div class="stu-dc-s"><span style="color:var(--green)">✓ Linked</span> &middot; each weekday at 6pm ET, if '+nm+' broke a risk-plan limit or traded without journaling, they get questions in their channel.'+
+    h+='<div class="stu-dc-s"><span style="color:var(--green)">✓ Linked</span> &middot; Delta posts in their channel: questions about their own trades at 6pm ET on days they break a risk-plan limit or skip journaling, and a week-in-review every Friday at 4:30pm ET.'+
        (ln?' Last check-in: <strong>'+esc(ln[0])+'</strong> ('+esc((ln[1]||'').replace(/,/g,', '))+').':' No check-ins sent yet.')+'</div>'+
        '<div class="stu-dc-row"><button class="btn-sm" onclick="previewStuDiscord('+s.id+')">Preview tonight&rsquo;s check-in</button>'+
+       '<button class="btn-sm" onclick="previewStuDiscord('+s.id+',true)">Preview Friday review</button>'+
        '<button class="btn-sm" onclick="document.getElementById(\'dcform-'+s.id+'\').style.display=\'flex\'">Re-link</button>'+
        '<button class="btn-sm" onclick="unlinkStuDiscord('+s.id+')">Unlink</button></div>'+
        '<div class="stu-dc-row" id="dcform-'+s.id+'" style="display:none">';
   }else{
-    h+='<div class="stu-dc-s">Link '+nm+'&rsquo;s 1:1 channel and the journal will post questions there when they break a limit or skip journaling. In the channel: Edit Channel &rarr; Integrations &rarr; Webhooks &rarr; New Webhook &rarr; Copy Webhook URL, then paste it here.</div>'+
+    h+='<div class="stu-dc-s">Link '+nm+'&rsquo;s 1:1 channel and Delta will post there: questions about their trades when they break a limit or skip journaling, and a Friday week-in-review. In the channel: Edit Channel &rarr; Integrations &rarr; Webhooks &rarr; New Webhook &rarr; Copy Webhook URL, then paste it here.</div>'+
        '<div class="stu-dc-row" id="dcform-'+s.id+'">';
   }
   h+='<input class="stu-dc-in" id="dcurl-'+s.id+'" placeholder="https://discord.com/api/webhooks/..." style="flex:1;min-width:220px">'+
@@ -1851,10 +1852,10 @@ function unlinkStuDiscord(id){
   if(!confirm('Stop sending check-ins to this student\'s channel?'))return;
   api('DELETE','/api/mentor/student/'+id+'/discord').then(()=>{const s=_cachedStudents.find(x=>x.id===id);if(s){s.discordLinked=false;s.lastNudge=''}ren()}).catch(e=>alert(e.message));
 }
-function previewStuDiscord(id){
-  const pre=document.getElementById('dcprev-'+id),msg=document.getElementById('dcmsg-'+id);msg.textContent='Checking today...';
-  api('GET','/api/mentor/student/'+id+'/discord/preview').then(d=>{
-    msg.textContent=d.preview?'If tonight\'s check ran now, this is what they would get:':'Nothing to flag today. No message would be sent.';
+function previewStuDiscord(id,weekly){
+  const pre=document.getElementById('dcprev-'+id),msg=document.getElementById('dcmsg-'+id);msg.textContent=weekly?'Delta is writing this week\'s review...':'Delta is checking today...';pre.style.display='none';
+  api('GET','/api/mentor/student/'+id+'/discord/preview'+(weekly?'?kind=weekly':'')).then(d=>{
+    msg.textContent=d.preview?(weekly?'Their Friday review, if it went out now (Delta writes a fresh one each time):':'If tonight\'s check ran now, this is what they would get (Delta writes a fresh one each time):'):'Nothing to flag today. No message would be sent.';
     pre.style.display=d.preview?'block':'none';pre.textContent=d.preview||'';
   }).catch(e=>{msg.textContent=e.message});
 }
