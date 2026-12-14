@@ -1994,7 +1994,7 @@ const NUDGE_QUIET_EVERY = 7;  // days between repeat quiet check-ins
 async function postToHook(url, payload) {
   const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'wait=true', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'SOA Journal', allowed_mentions: { parse: [] }, ...payload })
+    body: JSON.stringify({ username: 'Delta', allowed_mentions: { parse: [] }, ...payload })
   });
   if (!r.ok) {
     let detail = ''; try { detail = (await r.json()).message || ''; } catch (e) {}
@@ -2010,82 +2010,182 @@ function weekdaysBetween(fromIso, toIso) {
 }
 function addDays(iso, k) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); }
 
-// What happened today, judged against the student's own risk plan. Loss limits
-// are per account (each prop account has its own), trade counts are per decision
-// so a copy-traded entry counts once.
-async function nudgeFindings(user, today) {
-  const [tr, plan, jd, lastAct, lastQuiet] = await Promise.all([
+// Everything the check-ins need about one student, loaded once.
+async function nudgeData(user) {
+  const [tr, plan, dj, lastQuiet, mem] = await Promise.all([
     pool.query(`SELECT date, ticker, direction, pnl, strategy, emotion_rating, rules_followed, notes, entry_price, exit_price,
-                       COALESCE(NULLIF(broker_account, ''), account_id::text, '') AS acct, manual_day, trade_count
-                  FROM trades WHERE user_id = $1
-                 ORDER BY created_at ASC, id ASC`, [user.id]),
-    pool.query('SELECT max_loss_per_trade, max_loss_per_day, max_trades_per_day FROM risk_plans WHERE user_id = $1', [user.id]),
-    pool.query(`SELECT 1 FROM daily_journals WHERE user_id = $1 AND date = $2 AND ${JOURNALED_DJ}
-                UNION SELECT 1 FROM trades WHERE user_id = $1 AND date = $2 AND ${JOURNALED_TRADE} LIMIT 1`, [user.id, today]),
-    pool.query(`SELECT MAX(d) AS d FROM (
-                  SELECT date AS d FROM daily_journals WHERE user_id = $1 AND ${JOURNALED_DJ}
-                  UNION ALL SELECT date AS d FROM trades WHERE user_id = $1) x`, [user.id]),
-    pool.query(`SELECT MAX(date) AS d FROM discord_nudges WHERE user_id = $1 AND kinds LIKE '%quiet%' AND ok`, [user.id])
+                       COALESCE(NULLIF(broker_account, ''), account_id::text, '') AS acct, manual_day, trade_count,
+                       ${JOURNALED_TRADE} AS journaled
+                  FROM trades WHERE user_id = $1 ORDER BY created_at ASC, id ASC`, [user.id]),
+    pool.query('SELECT max_loss_per_trade, max_loss_per_day, max_trades_per_day, personal_rules FROM risk_plans WHERE user_id = $1', [user.id]),
+    pool.query(`SELECT date, lessons, observations, gameplan FROM daily_journals WHERE user_id = $1 AND ${JOURNALED_DJ}`, [user.id]),
+    pool.query(`SELECT MAX(date) AS d FROM discord_nudges WHERE user_id = $1 AND kinds LIKE '%quiet%' AND ok`, [user.id]),
+    pool.query(`SELECT kind, content FROM coach_memory WHERE user_id = $1 AND status = 'active' AND kind IN ('commitment','flag','playbook') ORDER BY id DESC LIMIT 12`, [user.id])
   ]);
-  const rows = tr.rows.filter(r => normDateStr(r.date) === today).map(r => ({
-    date: today, ticker: r.ticker, direction: r.direction, pnl: parseFloat(r.pnl) || 0, strategy: r.strategy,
+  const rows = tr.rows.map(r => ({
+    date: normDateStr(r.date), ticker: r.ticker, direction: r.direction, pnl: parseFloat(r.pnl) || 0, strategy: r.strategy,
     emotion: r.emotion_rating, rules_followed: (r.rules_followed || []).length, notes: r.notes || '',
-    entry: r.entry_price, exit: r.exit_price, acct: r.acct || '', manual: r.manual_day, count: r.trade_count }));
+    entry: r.entry_price, exit: r.exit_price, acct: r.acct || '', manual: r.manual_day, count: r.trade_count, journaled: r.journaled }));
   const p = plan.rows[0] || {};
-  const lim = { trade: parseFloat(p.max_loss_per_trade) || 0, day: parseFloat(p.max_loss_per_day) || 0, n: parseInt(p.max_trades_per_day) || 0 };
-  const out = { traded: rows.length > 0, journaled: jd.rows.length > 0, breaks: [] };
+  const journals = {};
+  dj.rows.forEach(j => { journals[normDateStr(j.date)] = j; });
+  return { rows, journals, mem: mem.rows,
+    lim: { trade: parseFloat(p.max_loss_per_trade) || 0, day: parseFloat(p.max_loss_per_day) || 0, n: parseInt(p.max_trades_per_day) || 0,
+           rules: p.personal_rules || '' },
+    lastQuiet: lastQuiet.rows[0] && lastQuiet.rows[0].d };
+}
 
-  if (rows.length) {
-    // A manual day entry stands for trade_count trades with no executions.
-    const nDec = groupCopyTrades(rows.filter(r => !r.manual)).length +
-      rows.filter(r => r.manual).reduce((a, r) => a + (r.count || 1), 0);
-    if (lim.n > 0 && nDec > lim.n) out.breaks.push({ kind: 'trades', text: `You took **${nDec} trades** today. Your plan says **${lim.n} max**.` });
-    if (lim.day > 0) {
-      const byAcct = {};
-      rows.forEach(r => { const k = r.acct || 'all'; byAcct[k] = (byAcct[k] || 0) + r.pnl; });
-      const worst = Object.entries(byAcct).sort((a, b) => a[1] - b[1])[0];
-      if (worst && worst[1] < -lim.day * 1.02) out.breaks.push({ kind: 'day_loss', text: `You lost **$${Math.abs(worst[1]).toFixed(2)}** on ${worst[0] === 'all' ? 'the day' : 'account ' + worst[0]}. Your daily max loss is **$${lim.day.toFixed(2)}**.` });
-    }
-    if (lim.trade > 0) {
-      const big = rows.filter(r => !r.manual).sort((a, b) => a.pnl - b.pnl)[0];
-      if (big && big.pnl < -lim.trade * 1.02) out.breaks.push({ kind: 'trade_loss', text: `One ${esc2(big.ticker)} trade lost **$${Math.abs(big.pnl).toFixed(2)}**. Your max loss per trade is **$${lim.trade.toFixed(2)}**.` });
-    }
-  } else {
-    const since = [normDateStr(lastAct.rows[0] && lastAct.rows[0].d || ''), user.discord_linked_at ? new Date(user.discord_linked_at).toISOString().slice(0, 10) : '']
-      .filter(Boolean).sort().pop();
-    const lq = lastQuiet.rows[0] && lastQuiet.rows[0].d;
+// One day judged against the student's own risk plan. Loss limits are per
+// account (each prop account has its own); trade counts are per decision, so a
+// copy-traded entry counts once.
+function dayFindings(data, day) {
+  const rows = data.rows.filter(r => r.date === day);
+  const lim = data.lim;
+  const out = { day, traded: rows.length > 0, journaled: !!data.journals[day] || rows.some(r => r.journaled), breaks: [], decisions: [] };
+  if (!rows.length) return out;
+  // A manual day entry stands for trade_count trades with no executions.
+  const dec = groupCopyTrades(rows.filter(r => !r.manual));
+  out.decisions = dec;
+  out.n = dec.length + rows.filter(r => r.manual).reduce((a, r) => a + (r.count || 1), 0);
+  out.pnl = +dec.reduce((a, d) => a + d.pnl, 0).toFixed(2) + rows.filter(r => r.manual).reduce((a, r) => a + r.pnl, 0);
+  if (lim.n > 0 && out.n > lim.n) out.breaks.push({ kind: 'trades', text: `You took **${out.n} trades** today. Your plan says **${lim.n} max**.` });
+  if (lim.day > 0) {
+    const byAcct = {};
+    rows.forEach(r => { const k = r.acct || 'all'; byAcct[k] = (byAcct[k] || 0) + r.pnl; });
+    const worst = Object.entries(byAcct).sort((a, b) => a[1] - b[1])[0];
+    if (worst && worst[1] < -lim.day * 1.02) out.breaks.push({ kind: 'day_loss', text: `You lost **$${Math.abs(worst[1]).toFixed(2)}** on ${worst[0] === 'all' ? 'the day' : 'account ' + worst[0]}. Your daily max loss is **$${lim.day.toFixed(2)}**.` });
+  }
+  if (lim.trade > 0) {
+    const big = rows.filter(r => !r.manual).sort((a, b) => a.pnl - b.pnl)[0];
+    if (big && big.pnl < -lim.trade * 1.02) out.breaks.push({ kind: 'trade_loss', text: `One ${esc2(big.ticker)} trade lost **$${Math.abs(big.pnl).toFixed(2)}**. Your max loss per trade is **$${lim.trade.toFixed(2)}**.` });
+  }
+  return out;
+}
+
+async function nudgeFindings(user, today, data) {
+  data = data || await nudgeData(user);
+  const out = dayFindings(data, today);
+  if (!out.traded) {
+    const last = [...data.rows.map(r => r.date), ...Object.keys(data.journals)].filter(d => d && d <= today).sort().pop() || '';
+    const since = [last, user.discord_linked_at ? new Date(user.discord_linked_at).toISOString().slice(0, 10) : ''].filter(Boolean).sort().pop();
+    const lq = data.lastQuiet;
     if (since && weekdaysBetween(since, today) >= NUDGE_QUIET_DAYS && (!lq || lq <= addDays(today, -NUDGE_QUIET_EVERY))) out.quiet = since;
   }
   return out;
 }
 function esc2(s) { return String(s || '').replace(/[*_`~|>]/g, ''); }
 
-function nudgeMessage(user, f) {
-  const nm = user.first_name || user.username;
-  const kinds = [], parts = [];
+// ── Delta writes the questions ──────────────────────────────────────────────
+// The numbers in a check-in are always computed here and rendered by code.
+// Delta only writes the part a template can't: what it noticed in this
+// student's own trades and notes, and two or three questions about it.
+const DELTA_CHECKIN_SYSTEM = `You are Delta, the trading coach and accountability partner inside Simply Options Academy (SOA). You are writing a short message that will be posted in a student's private 1:1 Discord channel. Their mentor, Sean, reads the channel and follows up on their answers.
+
+Write ONLY:
+1. One or two sentences on what you noticed in their day or week, grounded in the facts given: a specific trade, a note they wrote, a pattern, a commitment they made to you. Name it concretely.
+2. Two or three numbered questions they can answer in a few sentences. Make them specific to what happened, never generic ("how did you feel?" alone is too generic). At least one should ask what they will do differently next time.
+
+Rules: never state a number, P&L or limit that is not in the facts given, and do not repeat the stats block (it is shown above your text). Never give trade signals or market predictions. Direct, warm, mentor voice; talk to them as "you". Plain Discord text, **bold** sparingly, no headers, no emoji, no sign-off. Under 120 words.`;
+
+function factsForDelta(user, f, data) {
+  const L = [];
+  L.push(`Student: ${user.first_name || user.username}`);
+  const lim = data.lim;
+  L.push(`Risk plan: max trades/day ${lim.n || 'not set'}, max loss/day ${lim.day ? '$' + lim.day : 'not set'}, max loss/trade ${lim.trade ? '$' + lim.trade : 'not set'}`);
+  if (lim.rules) L.push('Their personal rules: ' + String(lim.rules).slice(0, 600));
+  if (data.mem.length) L.push('What you already know about them:\n' + data.mem.map(m => `- [${m.kind}] ${m.content}`).join('\n'));
+  return L.join('\n');
+}
+function decisionLines(decs) {
+  return decs.slice(-12).map(d => `- ${d.date} ${d.ticker} ${d.direction} ${usd(d.pnl)}` +
+    (d.copies.length > 1 ? ` (copied on ${d.copies.length} accounts)` : '') + (d.strategy && d.strategy !== 'No Strategy Used' ? ` [${d.strategy}]` : '') +
+    (d.notes ? ` — note: "${String(d.notes).slice(0, 300).replace(/\s+/g, ' ')}"` : '')).join('\n');
+}
+
+function usd(v) { return (v < 0 ? '-' : '+') + '$' + Math.abs(v).toFixed(2); }
+async function deltaWrite(facts) {
+  if (!anthropic) return null;
+  try {
+    const sys = [{ type: 'text', text: DELTA_CHECKIN_SYSTEM }];
+    const pb = await getPlaybook();
+    if (pb) sys.push({ type: 'text', text: '=== SOA PLAYBOOK (the system they are learning; use its terms) ===\n' + pb.text.slice(0, 30000) });
+    sys[sys.length - 1].cache_control = { type: 'ephemeral' };
+    const r = await anthropic.messages.create({ model: COACH_MODEL, max_tokens: 400, system: sys, messages: [{ role: 'user', content: facts }] });
+    const t = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
+    return t && t.length < 1200 ? t.replace(/@(everyone|here)/g, '$1') : null;
+  } catch (e) { console.error('Delta check-in write failed:', e.message); return null; }
+}
+
+const TEMPLATE_RULE_QS = `1. What was going on right before you went past the limit?\n2. What were you feeling in that moment?\n3. What's the one thing you'll do tomorrow so it doesn't happen again?`;
+const TEMPLATE_JOURNAL_QS = `1. What was your best decision today?\n2. What was your worst one?\n3. Did you follow your plan? If not, where did it slip?`;
+const SIGN_OFF = `\n\n_Answer right here. Sean will follow up._`;
+
+async function dailyMessage(user, f, data) {
+  const nm = esc2(user.first_name || user.username);
+  const kinds = [], head = [];
   if (f.breaks.length) {
     kinds.push('rules');
-    parts.push(`**Rule check — ${f.breaks.length === 1 ? 'one limit' : f.breaks.length + ' limits'} broken today**\n` + f.breaks.map(b => '• ' + b.text).join('\n') +
-      `\n\nAnswer these here:\n1. What was going on right before you went past the limit?\n2. What were you feeling in that moment?\n3. What's the one thing you'll do tomorrow so it doesn't happen again?`);
+    head.push(`**Rule check: ${f.breaks.length === 1 ? 'one limit' : f.breaks.length + ' limits'} broken today**\n` + f.breaks.map(b => '• ' + b.text).join('\n'));
   }
   if (f.traded && !f.journaled) {
     kinds.push('journal');
-    parts.push(`**You traded today but haven't journaled.**\n` +
-      (f.breaks.length ? `Get your debrief in tonight: ${APP_URL}` : `Answer here, then do your debrief with Delta: ${APP_URL}\n1. What was your best decision today?\n2. What was your worst one?\n3. Did you follow your plan? If not, where did it slip?`));
+    head.push(`**You traded today but haven't journaled.** Get your debrief in tonight: ${APP_URL}`);
   }
   if (f.quiet) {
     kinds.push('quiet');
-    parts.push(`**Haven't seen you in the journal since ${f.quiet}.**\nWhat's going on: taking a planned break, or is something getting in the way? Reply here and let's talk it through.`);
+    return { kinds, content: `Hey ${nm} 👋\n\n**Haven't seen you in the journal since ${f.quiet}.**\nWhat's going on: taking a planned break, or is something getting in the way? Reply here and let's talk it through.` + SIGN_OFF };
   }
-  if (!parts.length) return null;
-  return { kinds, content: `Hey ${esc2(nm)} 👋\n\n` + parts.join('\n\n') + `\n\n_Reply in this channel. Sean will follow up._` };
+  if (!kinds.length) return null;
+  const facts = factsForDelta(user, f, data) +
+    `\n\nToday (${f.day}): ${f.n} trade${f.n !== 1 ? 's' : ''}, net ${usd(f.pnl)}.` +
+    (f.breaks.length ? '\nLimits broken today:\n' + f.breaks.map(b => '- ' + b.text.replace(/\*\*/g, '')).join('\n') : '\nNo limits broken today.') +
+    (f.journaled ? '' : '\nThey have not journaled today.') +
+    '\nToday\'s trades:\n' + (decisionLines(f.decisions) || '- (manual entry, no executions)') +
+    `\n\nWrite the check-in: ${f.breaks.length ? 'focus on the rule break' : 'they traded but skipped their journal, so ask the questions their debrief would answer'}.`;
+  const body = await deltaWrite(facts) || (f.breaks.length ? 'Answer these here:\n' + TEMPLATE_RULE_QS : 'Answer these here:\n' + TEMPLATE_JOURNAL_QS);
+  return { kinds, content: `Hey ${nm} 👋\n\n` + head.join('\n\n') + '\n\n' + body + SIGN_OFF };
 }
 
-async function runNudge(user, today, { send = true } = {}) {
-  const f = await nudgeFindings(user, today);
-  const m = nudgeMessage(user, f);
-  if (!m) return { sent: false, reason: 'nothing to flag', findings: f };
-  if (!send) return { sent: false, preview: m.content, kinds: m.kinds, findings: f };
+// Friday afternoon: the week in numbers (computed here), then Delta's read on it.
+function weekDays(friday) { return [-4, -3, -2, -1, 0].map(k => addDays(friday, k)); }
+async function weeklyMessage(user, friday, data) {
+  const nm = esc2(user.first_name || user.username);
+  const days = weekDays(friday).map(d => dayFindings(data, d));
+  const traded = days.filter(d => d.traded);
+  if (!traded.length) {
+    return { kinds: ['weekly'], content: `Hey ${nm} 👋 here's your week.\n\n**No trades in the journal this week.** Was that a planned week off, or did trades not get imported? Either way, tell me how the week went and what you're focused on next week.` + SIGN_OFF };
+  }
+  const decs = traded.flatMap(d => d.decisions);
+  const n = traded.reduce((a, d) => a + d.n, 0);
+  const net = traded.reduce((a, d) => a + d.pnl, 0);
+  const wins = decs.filter(d => d.pnl > 0), losses = decs.filter(d => d.pnl < 0);
+  const gw = wins.reduce((a, d) => a + d.pnl, 0), gl = -losses.reduce((a, d) => a + d.pnl, 0);
+  const pf = gl > 0 ? (gw / gl).toFixed(2) : (gw > 0 ? '∞' : '0');
+  const wr = decs.length ? (wins.length / decs.length * 100).toFixed(0) : '0';
+  const journaled = traded.filter(d => d.journaled).length;
+  const breakDays = days.filter(d => d.breaks.length);
+  const best = traded.slice().sort((a, b) => b.pnl - a.pnl)[0], worst = traded.slice().sort((a, b) => a.pnl - b.pnl)[0];
+  const dow = d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(d + 'T12:00:00Z').getUTCDay()];
+  const money = v => (v < 0 ? '-' : '+') + '$' + Math.abs(v).toFixed(2);
+  const stats = [
+    `**Net P&L:** ${money(net)} across ${n} trade${n !== 1 ? 's' : ''} on ${traded.length} day${traded.length !== 1 ? 's' : ''}`,
+    `**Win rate:** ${wr}% · **Profit factor:** ${pf}`,
+    `**Best day:** ${dow(best.day)} ${money(best.pnl)}` + (traded.length > 1 ? ` · **Worst day:** ${dow(worst.day)} ${money(worst.pnl)}` : ''),
+    `**Journaled:** ${journaled} of ${traded.length} trading day${traded.length !== 1 ? 's' : ''}`,
+    `**Rule breaks:** ${breakDays.length ? breakDays.map(d => dow(d.day) + ' (' + d.breaks.map(b => ({ trades: 'too many trades', day_loss: 'daily loss', trade_loss: 'trade loss' })[b.kind]).join(', ') + ')').join(', ') : 'none 👏'}`
+  ].map(l => '• ' + l).join('\n');
+  const facts = factsForDelta(user, null, data) + `\n\nWeek of ${weekDays(friday)[0]} to ${friday}:\n` + stats.replace(/\*\*/g, '') +
+    '\nTrades this week:\n' + decisionLines(decs) +
+    `\n\nWrite their Friday weekly review: what stood out this week (good and bad), then two questions to reflect on before next week. If they had no rule breaks, acknowledge it.`;
+  const body = await deltaWrite(facts) || `Reflect on these here:\n1. What's the one thing you did best this week?\n2. What's the one thing you'll change next week, and how will you know you did it?`;
+  return { kinds: ['weekly'], content: `Hey ${nm} 👋 here's your week.\n\n` + stats + '\n\n' + body + SIGN_OFF };
+}
+
+async function runNudge(user, today, { send = true, weekly = false } = {}) {
+  const data = await nudgeData(user);
+  const m = weekly ? await weeklyMessage(user, today, data) : await dailyMessage(user, await nudgeFindings(user, today, data), data);
+  if (!m) return { sent: false, reason: 'nothing to flag' };
+  if (!send) return { sent: false, preview: m.content, kinds: m.kinds };
   const r = await postToHook(user.discord_webhook, { content: m.content.slice(0, 1990) });
   await pool.query(
     `INSERT INTO discord_nudges (user_id, date, kinds, message, ok) VALUES ($1,$2,$3,$4,$5)
@@ -2095,31 +2195,42 @@ async function runNudge(user, today, { send = true } = {}) {
   return { sent: r.ok, kinds: m.kinds, error: r.ok ? null : 'Discord returned ' + r.status + (r.detail ? ' (' + r.detail + ')' : '') };
 }
 
-async function runAllNudges() {
+async function runAllNudges({ weekly = false } = {}) {
   const today = etTodayStr();
   const users = (await pool.query(
     `SELECT u.id, u.username, u.first_name, u.discord_webhook, u.discord_linked_at FROM users u
       WHERE u.discord_webhook <> '' AND NOT EXISTS (SELECT 1 FROM discord_nudges n WHERE n.user_id = u.id AND n.date = $1)`, [today])).rows;
   let sent = 0;
   for (const u of users) {
-    try { const r = await runNudge(u, today); if (r.sent) sent++; }
+    try { const r = await runNudge(u, today, { weekly }); if (r.sent) sent++; }
     catch (e) { console.error('Check-in error for', u.username, e.message); }
   }
   return { checked: users.length, sent };
 }
 
+// Friday 4:30pm ET: the weekly review. Weekdays 6pm ET: the daily check-in,
+// which skips anyone who already got their weekly review that day.
 function startNudges() {
+  const once = async (key, dateKey, fn) => {
+    const last = (await pool.query('SELECT value FROM app_state WHERE key = $1', [key])).rows[0];
+    if (last && last.value === dateKey) return;
+    await pool.query('INSERT INTO app_state (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2', [key, dateKey]);
+    await fn();
+  };
   setInterval(async () => {
     try {
       const p = etParts();
       if (p.weekday === 'Sat' || p.weekday === 'Sun') return;
-      if (parseInt(p.hour, 10) * 60 + parseInt(p.minute, 10) < 18 * 60) return; // 6pm ET, after the 5:30 roll call
+      const mins = parseInt(p.hour, 10) * 60 + parseInt(p.minute, 10);
       const dateKey = `${p.year}-${p.month}-${p.day}`;
-      const last = (await pool.query("SELECT value FROM app_state WHERE key = 'nudges_last'")).rows[0];
-      if (last && last.value === dateKey) return;
-      await pool.query("INSERT INTO app_state (key, value) VALUES ('nudges_last', $1) ON CONFLICT (key) DO UPDATE SET value = $1", [dateKey]);
-      const out = await runAllNudges();
-      console.log('1:1 check-ins:', out.sent + ' sent of ' + out.checked + ' linked');
+      if (p.weekday === 'Fri' && mins >= 16 * 60 + 30) await once('weekly_last', dateKey, async () => {
+        const out = await runAllNudges({ weekly: true });
+        console.log('Weekly reviews:', out.sent + ' sent of ' + out.checked + ' linked');
+      });
+      if (mins >= 18 * 60) await once('nudges_last', dateKey, async () => {
+        const out = await runAllNudges();
+        console.log('1:1 check-ins:', out.sent + ' sent of ' + out.checked + ' linked');
+      });
     } catch (e) { console.error('Check-in scheduler error:', e.message); }
   }, 60000);
 }
@@ -2132,8 +2243,9 @@ app.post('/api/mentor/student/:id/discord', authMiddleware, mentorOnly, async (r
     if (!u) return res.status(404).json({ error: 'Student not found' });
     const nm = u.first_name || u.username;
     const r = await postToHook(url, { content:
-      `Hey ${esc2(nm)} 👋 this channel is now connected to your SOA Journal.\n\n` +
-      `If you trade without journaling, or go past a limit in your risk plan, you'll get a few questions here that evening. Answer them right here and Sean will follow up with you.\n\n` +
+      `Hey ${esc2(nm)} 👋 I'm Delta, your accountability partner inside SOA. This channel is now connected to your journal.\n\n` +
+      `If you trade without journaling or go past a limit in your risk plan, I'll ask you a few questions here that evening, about what actually happened in your trades. ` +
+      `Every Friday afternoon I'll post your week in review. Answer right here and Sean will follow up with you.\n\n` +
       `Journal: ${APP_URL}` });
     if (!r.ok) return res.status(400).json({ error: 'Discord would not accept a message on that webhook (' + r.status + (r.detail ? ': ' + r.detail : '') + '). Copy the URL again from the channel.' });
     await pool.query('UPDATE users SET discord_webhook = $1, discord_linked_at = NOW() WHERE id = $2', [url, u.id]);
@@ -2153,8 +2265,11 @@ app.get('/api/mentor/student/:id/discord/preview', authMiddleware, mentorOnly, a
   try {
     const u = (await pool.query('SELECT id, username, first_name, discord_webhook, discord_linked_at FROM users WHERE id = $1', [req.params.id])).rows[0];
     if (!u) return res.status(404).json({ error: 'Student not found' });
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? req.query.date : etTodayStr();
-    const out = await runNudge(u, date, { send: false });
+    let date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? req.query.date : etTodayStr();
+    const weekly = req.query.kind === 'weekly';
+    // The weekly preview covers Monday to Friday of the current week.
+    if (weekly) { const w = new Date(date + 'T12:00:00Z').getUTCDay(); date = addDays(date, w === 6 ? -1 : w === 0 ? -2 : 5 - w); }
+    const out = await runNudge(u, date, { send: false, weekly });
     const hist = (await pool.query('SELECT date, kinds, ok FROM discord_nudges WHERE user_id = $1 ORDER BY date DESC LIMIT 10', [u.id])).rows;
     res.json({ date, preview: out.preview || null, kinds: out.kinds || [], history: hist });
   } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
