@@ -1133,7 +1133,7 @@ input,select,textarea,button{font-family:inherit;outline:none}
     <div class="modal-tabs">
       <button class="modal-tab active" data-tab="trade" onclick="switchModalTab('trade')">Trade Details</button>
       <button class="modal-tab" data-tab="soa" onclick="switchModalTab('soa')">SOA Review</button>
-      <button class="modal-tab" data-tab="notes" onclick="switchModalTab('notes')">Notes</button>
+      <button class="modal-tab" data-tab="notes" onclick="switchModalTab('notes')">Notes &amp; Charts</button>
     </div>
     <div class="modal-body">
       <div id="tab-trade" class="form-grid">
@@ -1156,7 +1156,7 @@ input,select,textarea,button{font-family:inherit;outline:none}
       </div>
       <div id="tab-notes" style="display:none">
         <div class="field"><label>Trade Notes & Reflection</label><textarea id="f-notes" placeholder="What did you observe? What went right or wrong? What would you do differently?"></textarea></div>
-        <div class="field" id="modal-screenshots-field" style="display:none"><label>Screenshots</label><div id="modal-screenshots" class="trade-screenshots"></div></div>
+        <div class="field" id="modal-screenshots-field"><label>Chart screenshots</label><div class="screenshot-upload" onclick="document.getElementById('m-screenshot').click()" ondragover="event.preventDefault();this.classList.add('dragover')" ondragleave="this.classList.remove('dragover')" ondrop="event.preventDefault();event.stopPropagation();this.classList.remove('dragover');if(event.dataTransfer.files.length)addModalShot(event.dataTransfer.files[0])"><div class="screenshot-upload-text">Click, drag &amp; drop, or paste a chart screenshot (up to 3)</div><input type="file" id="m-screenshot" accept="image/*" style="display:none" onchange="addModalShot(this)"></div><div id="modal-screenshots" class="screenshot-preview"></div></div>
         <div class="field" id="modal-similar-field" style="display:none"><button class="btn-sm" style="border-color:var(--accent);color:var(--accent)" onclick="applyTagsToSimilar()" id="modal-similar-btn"></button><div style="font-size:11px;color:var(--text-muted);margin-top:6px">Copies the strategy, emotion, rules and notes above onto the other trades of the same instrument and direction on this date.</div><span id="modal-similar-msg" style="font-size:12px;color:var(--text-muted)"></span></div>
       </div>
     </div>
@@ -1503,7 +1503,7 @@ function calStatsHTML(){const pre=`${calY}-${String(calM+1).padStart(2,'0')}-`;c
 function rCal(el){const fi=new Date(calY,calM,1),la=new Date(calY,calM+1,0),sd=fi.getDay(),td=la.getDate(),mn=fi.toLocaleString('default',{month:'long',year:'numeric'});const dp={},dc={};trades.forEach(t=>{const k=dKey(t.date);dp[k]=(dp[k]||0)+(t.pnl||0);dc[k]=(dc[k]||0)+1});let c=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=>`<div class="cal-hdr">${d}</div>`).join('');for(let i=0;i<sd;i++)c+='<div class="cal-day cal-empty"></div>';for(let d=1;d<=td;d++){const k=`${calY}-${String(calM+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;const p=dp[k],ct=dc[k],h=p!==undefined;const jd=getDJ(k);const hasJournal=jd.satisfaction||jd.lessons||jd.observations||(jd.emotions&&jd.emotions.length);const hasPM=jd.pmBias||jd.pmLevels||jd.pmGoals;const _now=new Date();_now.setHours(0,0,0,0);const isPast=new Date(calY,calM,d)<=_now;c+=`<div class="cal-day ${h?(p>=0?'green clickable':'red clickable'):(isPast?'clickable':'pre-clickable')}${hasJournal?' journaled':''}" onclick="${h||isPast?`filterDate='${k}';sv('trades')`:`openPreMarket('${k}')`}"><span class="cal-num">${d}</span>${h?`<span class="cal-pnl" style="color:${p>=0?'var(--green)':'var(--red)'}">${f$(p)}</span><span class="cal-cnt">${ct} trade${ct>1?'s':''}</span>`:`${hasPM?'<span class="cal-pm-dot">PM ✓</span>':''}`}</div>`}el.innerHTML=`<div class="cal-nav fade-up"><button class="cal-nav-btn" onclick="calM--;if(calM<0){calM=11;calY--}ren()">◀</button><h3 class="cal-month">${mn}</h3><button class="cal-nav-btn" onclick="calM++;if(calM>11){calM=0;calY++}ren()">▶</button></div>${calStatsHTML()}<div class="cal-grid fade-up" style="animation-delay:.1s">${c}</div><div style="text-align:center;margin-top:14px;font-family:var(--mono);font-size:11px;color:var(--text-muted);opacity:.7">Click any day to journal · Future empty days open pre-market plan</div>`}
 
 // ─── TRADE LIST ───
-function rTL(el){let fi=filterDate?trades.filter(t=>dKey(t.date)===filterDate):[...trades];fi.sort((a,b)=>new Date(b.date)-new Date(a.date));let h='';if(filterDate)h+=`<div class="filter-bar"><span>Trades for ${fD(filterDate)}</span><button class="btn-sm" onclick="filterDate=null;ren()">Show all</button></div>`;if(!fi.length&&!filterDate){h+=`<div class="empty-state fade-up"><div class="empty-icon">📝</div><h3 class="empty-title">No trades yet</h3><p class="empty-text">Click "+ New Trade" or "Import CSV"</p></div>`;el.innerHTML=h;return}if(!fi.length&&filterDate){h+=`<div class="card fade-up" style="text-align:center;padding:24px"><div style="font-size:15px;font-weight:700;margin-bottom:6px;color:var(--text-primary)">No trades on ${fD(filterDate)}</div><div style="font-family:var(--mono);font-size:12px;color:var(--text-muted);margin-bottom:14px">Choosing not to trade is still a decision worth journaling</div><div style="display:flex;gap:8px;justify-content:center"><button class="btn-sm" onclick="openPreMarket('${filterDate}')">📋 Pre-Market Plan</button></div></div>`}if(fi.length){h+='<div class="trade-list">';fi.forEach((t,i)=>{const tw=t.totw;const strat=t.strategy||t.setupQuality||'';const emoR=t.emotionRating||5;h+=`<div class="trade-row${tw?' totw':''} fade-up stagger-${Math.min(i+1,8)}">${tw?'<div class="totw-badge">⭐ TRADE OF THE WEEK</div>':''}<div class="trade-row-left"><div class="dir-ind ${t.direction==='Long'?'dir-long':'dir-short'}">${t.direction==='Long'?'▲':'▼'}</div><div><div><span class="trade-ticker">${t.manualDay?"Manual day":esc(t.ticker)}</span><span class="trade-inst">${t.manualDay?(t.tradeCount?t.tradeCount+" trades · no executions":"no executions"):esc(t.instrument)}</span></div><div class="trade-date">${fD(t.date)}</div></div></div><div class="trade-row-center"><span class="tag tag-setup">${esc(strat)}</span><span class="tag tag-emotion" style="color:${emoColor(emoR)}">Emotion: ${emoR}/10</span></div><div class="trade-row-right"><div class="trade-pnl" style="color:${(t.pnl||0)>=0?'var(--green)':'var(--red)'}">${f$(t.pnl)}</div><div class="trade-rules-ct">${(t.rulesFollowed||[]).length}/${RL.length} rules</div></div><div class="trade-row-actions">${(t.screenshots&&t.screenshots.length)?`<span style="font-size:10px;color:var(--text-muted)">📷${t.screenshots.length}</span>`:''}<button class="btn-icon edit" onclick="editTr('${t.id}')">✎</button><button class="btn-icon del" onclick="delTr('${t.id}')">✕</button></div></div>${(t.screenshots&&t.screenshots.length)?`<div class="trade-screenshots" style="margin:-4px 0 8px 46px">${t.screenshots.map(img=>`<img src="${img}" onclick="openScreenshot(this.src)" alt="Trade screenshot">`).join('')}</div>`:''}`;const cm=gCmt(t.id);if(cm.length){h+=`<div style="margin:-4px 0 8px 46px"><div class="comment-list">${cm.map(c=>`<div class="comment-item"><div class="comment-author">★ ${esc(c.a)}</div><div class="comment-text">${esc(c.t)}</div><div class="comment-time">${fD(c.d)}</div></div>`).join('')}</div></div>`}});h+='</div>'}
+function rTL(el){let fi=filterDate?trades.filter(t=>dKey(t.date)===filterDate):[...trades];fi.sort((a,b)=>(new Date(b.date)-new Date(a.date))||String(b.entryTime||'').localeCompare(String(a.entryTime||'')));let h='';if(filterDate)h+=`<div class="filter-bar"><span>Trades for ${fD(filterDate)}</span><button class="btn-sm" onclick="filterDate=null;ren()">Show all</button></div>`;if(!fi.length&&!filterDate){h+=`<div class="empty-state fade-up"><div class="empty-icon">📝</div><h3 class="empty-title">No trades yet</h3><p class="empty-text">Click "+ New Trade" or "Import CSV"</p></div>`;el.innerHTML=h;return}if(!fi.length&&filterDate){h+=`<div class="card fade-up" style="text-align:center;padding:24px"><div style="font-size:15px;font-weight:700;margin-bottom:6px;color:var(--text-primary)">No trades on ${fD(filterDate)}</div><div style="font-family:var(--mono);font-size:12px;color:var(--text-muted);margin-bottom:14px">Choosing not to trade is still a decision worth journaling</div><div style="display:flex;gap:8px;justify-content:center"><button class="btn-sm" onclick="openPreMarket('${filterDate}')">📋 Pre-Market Plan</button></div></div>`}if(fi.length){h+='<div class="trade-list">';fi.forEach((t,i)=>{const tw=t.totw;const strat=t.strategy||t.setupQuality||'';const emoR=t.emotionRating||5;h+=`<div class="trade-row${tw?' totw':''} fade-up stagger-${Math.min(i+1,8)}">${tw?'<div class="totw-badge">⭐ TRADE OF THE WEEK</div>':''}<div class="trade-row-left"><div class="dir-ind ${t.direction==='Long'?'dir-long':'dir-short'}">${t.direction==='Long'?'▲':'▼'}</div><div><div><span class="trade-ticker">${t.manualDay?"Manual day":esc(t.ticker)}</span><span class="trade-inst">${t.manualDay?(t.tradeCount?t.tradeCount+" trades · no executions":"no executions"):esc(t.instrument)}</span></div><div class="trade-date">${fD(t.date)}${t.entryTime?' · '+t.entryTime.slice(11,16)+(t.exitTime?'→'+t.exitTime.slice(11,16):''):''}</div></div></div><div class="trade-row-center"><span class="tag tag-setup">${esc(strat)}</span><span class="tag tag-emotion" style="color:${emoColor(emoR)}">Emotion: ${emoR}/10</span></div><div class="trade-row-right"><div class="trade-pnl" style="color:${(t.pnl||0)>=0?'var(--green)':'var(--red)'}">${f$(t.pnl)}</div><div class="trade-rules-ct">${(t.rulesFollowed||[]).length}/${RL.length} rules</div></div><div class="trade-row-actions">${(t.screenshots&&t.screenshots.length)?`<span style="font-size:10px;color:var(--text-muted)">📷${t.screenshots.length}</span>`:''}<button class="btn-icon edit" onclick="editTr('${t.id}')">✎</button><button class="btn-icon del" onclick="delTr('${t.id}')">✕</button></div></div>${(t.screenshots&&t.screenshots.length)?`<div class="trade-screenshots" style="margin:-4px 0 8px 46px">${t.screenshots.map(img=>`<img src="${img}" onclick="openScreenshot(this.src)" alt="Trade screenshot">`).join('')}</div>`:''}`;const cm=gCmt(t.id);if(cm.length){h+=`<div style="margin:-4px 0 8px 46px"><div class="comment-list">${cm.map(c=>`<div class="comment-item"><div class="comment-author">★ ${esc(c.a)}</div><div class="comment-text">${esc(c.t)}</div><div class="comment-time">${fD(c.d)}</div></div>`).join('')}</div></div>`}});h+='</div>'}
   // If filtering by date, show Daily Journal below trades
   if(filterDate){
     const dayTrades=trades.filter(t=>dKey(t.date)===filterDate);
@@ -4287,11 +4287,22 @@ function getProductFromContract(contract){
 // flat and closes when it returns to flat, so scaling in and out is ONE trade.
 // Every importer used to emit a separate trade per closing fill, which turned a
 // single position exited in three pieces into "3 trades".
+// A broker timestamp as "YYYY-MM-DD HH:MM:SS" (24h), so trades sort in the order
+// they happened. Keeps whatever clock the export used; '' if there is no time.
+function normTs(v){
+  const s=String(v||'').trim();if(!s)return'';
+  const d=normalizeDate(s.split(/[ T]/)[0]);
+  const m=s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*([AaPp][Mm])?/);
+  if(!d||!m)return'';
+  let h=parseInt(m[1],10);const ap=(m[4]||'').toLowerCase();
+  if(ap==='pm'&&h<12)h+=12;if(ap==='am'&&h===12)h=0;
+  return d+' '+String(h).padStart(2,'0')+':'+m[2]+':'+(m[3]||'00');
+}
 function foldRoundTrips(fills,o){
   const out=[];
   let pos=0,ent=[],ex=[],meta=null;
   const openWith=f=>{ent=[{qty:f.qty,price:f.price}];ex=[];pos=f.isBuy?f.qty:-f.qty;
-    meta={dir:f.isBuy?'Long':'Short',date:f.date,contract:f.contract,brokerAccount:f.brokerAccount}};
+    meta={dir:f.isBuy?'Long':'Short',date:f.date,contract:f.contract,brokerAccount:f.brokerAccount,entryTime:f.time||'',exitTime:''}};
   const emit=()=>{
     const eq=ent.reduce((a,e)=>a+e.qty,0),xq=ex.reduce((a,e)=>a+e.qty,0);
     if(meta&&eq&&xq){
@@ -4304,7 +4315,7 @@ function foldRoundTrips(fills,o){
         direction:meta.dir,entryPrice:ep.toFixed(2),exitPrice:xp.toFixed(2),
         quantity:xq,entryFills:ent.length,exitFills:ex.length,
         grossPnl:Math.round(gross*100)/100,fees:Math.round(fee*100)/100,
-        pnl:Math.round((gross-fee)*100)/100,instrument:o.instrument,
+        pnl:Math.round((gross-fee)*100)/100,instrument:o.instrument,entryTime:meta.entryTime||'',exitTime:meta.exitTime||'',
         strategies:[],emotionRating:7,rulesFollowed:[],notes:''});
     }
     ent=[];ex=[];meta=null;
@@ -4314,7 +4325,7 @@ function foldRoundTrips(fills,o){
     if(pos===0){openWith(f);return}
     if((pos>0&&!f.isBuy)||(pos<0&&f.isBuy)){
       const closeQty=Math.min(Math.abs(pos),f.qty);
-      ex.push({qty:closeQty,price:f.price});
+      ex.push({qty:closeQty,price:f.price});if(meta)meta.exitTime=f.time||'';
       const rem=Math.abs(pos)-closeQty;
       if(rem>0){pos=pos>0?rem:-rem;return}
       const left=f.qty-closeQty;   // a fill big enough to close and reverse
@@ -4354,6 +4365,7 @@ function parseTopStepX(rows){
         exitPrice:exitPrice.toFixed(6).replace(/\.?0+$/,''),
         quantity:qty,grossPnl:Math.round(grossPnl*100)/100,
         fees:Math.round(fees*100)/100,pnl:Math.round(netPnl*100)/100,
+        entryTime:normTs(r['EnteredAt']),exitTime:normTs(r['ExitedAt']),
         strategies:[],emotionRating:7,rulesFollowed:[],notes:''
       });
     });
@@ -4430,7 +4442,7 @@ function parseTopStepX(rows){
         const dm=tradeDay.match(/(\d{2})\/(\d{2})\/(\d{4})/);
         return{qty:parseInt(o['Size']||'1'),price:parseFloat(o['ExecutePrice']||'0'),
           isBuy:(o['Side']||'').toLowerCase()==='bid',
-          date:dm?dm[3]+'-'+dm[1]+'-'+dm[2]:'',contract:o['ContractName']||product,brokerAccount:''};
+          date:dm?dm[3]+'-'+dm[1]+'-'+dm[2]:'',time:normTs(o['FilledAt']||o['TradeDay']),contract:o['ContractName']||product,brokerAccount:''};
       });
       rts.push(...foldRoundTrips(fills,{product,instrument:'futures',
         gross:(dir,ep,xp,q)=>(dir==='Long'?xp-ep:ep-xp)/ts*tv*q,
@@ -4484,7 +4496,7 @@ function parseWebull(rows){
         price:parseFloat((o['Avg Price']||o['Price']||'0').replace('@','').trim()),
         isBuy:(o['Side']||'').toLowerCase()==='buy',
         date:dm?dm[3]+'-'+dm[1]+'-'+dm[2]:new Date().toISOString().slice(0,10),
-        contract:symbol,brokerAccount:''};
+        time:normTs(timeStr),contract:symbol,brokerAccount:''};
     });
     rts.push(...foldRoundTrips(fills,{product:symbol,productLabel:displayName,
       instrument:'options',
@@ -4519,7 +4531,7 @@ function parseTradingView(rows){
         price:parseFloat(String(o['Fill price']).replace(/[^0-9.\-]/g,''))||0,
         isBuy:String(o['Side']||'').trim().toLowerCase()==='buy',
         date:normalizeDate(when.split(' ')[0])||when.slice(0,10),
-        contract:String(o['Symbol']||product),brokerAccount:''};
+        time:normTs(o['Closing time']||when),contract:String(o['Symbol']||product),brokerAccount:''};
     });
     rts.push(...foldRoundTrips(fills,{product,instrument:isFut?'futures':'options',
       gross:(dir,ep,xp,q)=>{const pts=dir==='Long'?xp-ep:ep-xp;return isFut?pts/ts*tv*q:pts*q},
@@ -4530,11 +4542,14 @@ function parseTradingView(rows){
 function parseTradovateRows(rows){
   const filled=rows.filter(r=>{const st=(r['Status']||'').toLowerCase();const qty=parseInt(r['Filled Qty']||r['filledQty']||'0');return(st==='filled'||qty>0)&&(r['B/S'])});
   if(!filled.length)return[];
-  filled.sort((a,b)=>(a['Fill Time']||a['Timestamp']||'').localeCompare(b['Fill Time']||b['Timestamp']||''));
+  const ft=r=>normTs(r['Fill Time']||r['Timestamp']||r['Date']||'');
+  filled.sort((a,b)=>ft(a).localeCompare(ft(b)));
+  // One position per product PER ACCOUNT: a file holding several accounts must
+  // not fold one account's exit into another account's entry.
   const byP={};
-  filled.forEach(r=>{const p=(r['Product']||r['Contract']||'').replace(/[0-9]*[FGHJKMNQUVXZ]\d+$/i,'').toUpperCase();if(!byP[p])byP[p]=[];byP[p].push(r)});
+  filled.forEach(r=>{const p=(r['Product']||r['Contract']||'').replace(/[0-9]*[FGHJKMNQUVXZ]\d+$/i,'').toUpperCase();const k=p+'\u0001'+(r['Account']||'');if(!byP[k])byP[k]=[];byP[k].push(r)});
   const rts=[];
-  Object.entries(byP).forEach(([product,orders])=>{
+  Object.entries(byP).forEach(([key,orders])=>{const product=key.split('\u0001')[0];
     const tv=TICK_VALUES[product]||1,ts=TICK_SIZES[product]||0.01;
     const fills=orders.map(o=>{
       const bs=(o['B/S']||'').trim().toUpperCase();
@@ -4543,7 +4558,7 @@ function parseTradovateRows(rows){
         price:parseFloat(o['Avg Fill Price']||o['avgPrice']||'0'),
         isBuy:bs==='BUY'||bs==='B',
         date:normalizeDate(d.split(' ')[0]||d.split('T')[0])||new Date().toISOString().slice(0,10),
-        contract:o['Contract']||product,brokerAccount:o['Account']||''};
+        time:ft(o),contract:o['Contract']||product,brokerAccount:o['Account']||''};
     });
     rts.push(...foldRoundTrips(fills,{product,instrument:'futures',
       gross:(dir,ep,xp,q)=>(dir==='Long'?xp-ep:ep-xp)/ts*tv*q,
@@ -4665,7 +4680,7 @@ function impExistingIndex(){
   const ix=new Map();
   (_allTrades||[]).forEach(t=>{
     const k=impBaseSig(t.date,t.ticker,t.direction,t.entryPrice,t.exitPrice,t.quantity,t.pnl);
-    (ix.get(k)||ix.set(k,[]).get(k)).push(impAcctKey(t.accountId,t.brokerAccount));
+    (ix.get(k)||ix.set(k,[]).get(k)).push({k:impAcctKey(t.accountId,t.brokerAccount),t});
   });
   return ix;
 }
@@ -4675,11 +4690,10 @@ function impExistingIndex(){
 function impIsDuplicate(ix,rt,acctKey){
   const list=ix.get(impBaseSig(rt.date,rt.product,rt.direction,rt.entryPrice,rt.exitPrice,rt.quantity,rt.pnl));
   if(!list||!list.length)return false;
-  let i=list.indexOf(acctKey);
-  if(i<0)i=list.indexOf('');
+  let i=list.findIndex(e=>e.k===acctKey);
+  if(i<0)i=list.findIndex(e=>e.k==='');
   if(i<0)return false;
-  list.splice(i,1);
-  return true;
+  return list.splice(i,1)[0].t;   // the stored trade it matched
 }
 
 // ─── REVIEW SLIDESHOW ───
@@ -4689,10 +4703,16 @@ function startReview(){if(!pendingImports.length)return;
 // what silently destroyed copy trades across accounts.
 const ix=impExistingIndex();
 let dupCount=0;
+const _times=[];
 reviewData=pendingImports.filter(rt=>{
-  if(impIsDuplicate(ix,rt,impAcctKey(impAcctId(rt),rt.brokerAccount))){dupCount++;return false}
+  const dup=impIsDuplicate(ix,rt,impAcctKey(impAcctId(rt),rt.brokerAccount));
+  if(dup){dupCount++;
+    // Re-importing an old file fills in the times those trades were saved without.
+    if(!dup.entryTime&&rt.entryTime){dup.entryTime=rt.entryTime;dup.exitTime=rt.exitTime||'';_times.push({id:dup.id,entryTime:rt.entryTime,exitTime:rt.exitTime||''})}
+    return false}
   return true;
 });
+if(_times.length)api('POST','/api/trades/times',{items:_times}).catch(err=>console.error(err));
 if(!reviewData.length){document.getElementById('importBody').innerHTML=`<div class="empty-state fade-up"><div class="empty-icon">⚠️</div><h3 class="empty-title">All ${dupCount} trade${dupCount!==1?'s':''} are duplicates</h3><p class="empty-text">These trades are already in your journal. No new trades to import.</p></div>`;document.getElementById('importFooter').innerHTML=`<button class="btn-primary" onclick="closeImport()">Done</button>`;return}
 if(dupCount>0){const status=document.getElementById('importStatus');if(status)status.innerHTML=`<div class="import-status" style="background:rgba(234,179,8,0.1);color:var(--yellow);border-color:var(--yellow)">⚠️ ${dupCount} duplicate${dupCount!==1?'s':''} already in your journal — skipped. Reviewing ${reviewData.length} new trade${reviewData.length!==1?'s':''}.</div>`}
 reviewIndex=0;showReviewSlide()}
@@ -4794,10 +4814,17 @@ function removeReviewScreenshot(tradeIdx,imgIdx){
 function checkStorageUsage(){return 0;}
 
 function saveCurrentReview(){const t=reviewData[reviewIndex];const emo=document.getElementById('rv-emo');if(emo)t.emotionRating=parseInt(emo.value);const notes=document.getElementById('rv-notes');if(notes)t.notes=notes.value}
-function finishImport(){let imported=0,skipped=0;const broker=document.getElementById('importBroker')?document.getElementById('importBroker').value:'';const ix=impExistingIndex();reviewData.forEach(rt=>{const _acct=impAcctId(rt);if(impIsDuplicate(ix,rt,impAcctKey(_acct,rt.brokerAccount))){skipped++;return}_allTrades.push({id:gId(),accountId:_acct,date:normalizeDate(rt.date)||rt.date,instrument:rt.instrument||(FT.includes(rt.product)||TICK_VALUES[rt.product]?'futures':'options'),ticker:rt.product,direction:rt.direction,entryPrice:rt.entryPrice,exitPrice:rt.exitPrice,quantity:String(rt.quantity),stopLoss:'',pnl:rt.pnl,fees:rt.fees||0,grossPnl:rt.grossPnl||rt.pnl,strategy:(rt.strategies&&rt.strategies.length?rt.strategies.join(' + '):'No Strategy Used'),emotionRating:rt.emotionRating||7,rulesFollowed:rt.rulesFollowed||[],notes:rt.notes||'Imported — '+rt.contract,screenshots:rt.screenshots||[],importedFrom:broker||'csv',brokerAccount:rt.brokerAccount||''});imported++});trades=curAccount?_allTrades.filter(t=>t.accountId===curAccount):_allTrades;api('POST','/api/trades/bulk',{trades:_allTrades.slice(-imported)}).catch(err=>console.error(err));chkBdg();chkMilestones();document.getElementById('importBody').innerHTML=`<div class="empty-state fade-up"><div class="empty-icon">${skipped>0?'⚠️':'✅'}</div><h3 class="empty-title">${imported} trade${imported!==1?'s':''} imported!</h3><p class="empty-text">${skipped>0?'<strong style="color:var(--yellow)">'+skipped+' duplicate'+(skipped!==1?'s':'')+' detected and skipped</strong><br>Same trade, same account, already logged.':'All trades tagged with strategy, emotions & rules'}</p></div>`;document.getElementById('importFooter').innerHTML=`<button class="btn-primary" onclick="closeImport();ren()">Done</button>`;pendingImports=[];reviewData=[]}
+function finishImport(){let imported=0,skipped=0;const broker=document.getElementById('importBroker')?document.getElementById('importBroker').value:'';const ix=impExistingIndex();reviewData.forEach(rt=>{const _acct=impAcctId(rt);if(impIsDuplicate(ix,rt,impAcctKey(_acct,rt.brokerAccount))){skipped++;return}_allTrades.push({id:gId(),accountId:_acct,date:normalizeDate(rt.date)||rt.date,instrument:rt.instrument||(FT.includes(rt.product)||TICK_VALUES[rt.product]?'futures':'options'),ticker:rt.product,direction:rt.direction,entryPrice:rt.entryPrice,exitPrice:rt.exitPrice,quantity:String(rt.quantity),stopLoss:'',pnl:rt.pnl,fees:rt.fees||0,grossPnl:rt.grossPnl||rt.pnl,strategy:(rt.strategies&&rt.strategies.length?rt.strategies.join(' + '):'No Strategy Used'),emotionRating:rt.emotionRating||7,rulesFollowed:rt.rulesFollowed||[],notes:rt.notes||'Imported — '+rt.contract,screenshots:rt.screenshots||[],importedFrom:broker||'csv',brokerAccount:rt.brokerAccount||'',entryTime:rt.entryTime||'',exitTime:rt.exitTime||''});imported++});trades=curAccount?_allTrades.filter(t=>t.accountId===curAccount):_allTrades;api('POST','/api/trades/bulk',{trades:_allTrades.slice(-imported)}).catch(err=>console.error(err));chkBdg();chkMilestones();document.getElementById('importBody').innerHTML=`<div class="empty-state fade-up"><div class="empty-icon">${skipped>0?'⚠️':'✅'}</div><h3 class="empty-title">${imported} trade${imported!==1?'s':''} imported!</h3><p class="empty-text">${skipped>0?'<strong style="color:var(--yellow)">'+skipped+' duplicate'+(skipped!==1?'s':'')+' detected and skipped</strong><br>Same trade, same account, already logged.':'All trades tagged with strategy, emotions & rules'}</p></div>`;document.getElementById('importFooter').innerHTML=`<button class="btn-primary" onclick="closeImport();ren()">Done</button>`;pendingImports=[];reviewData=[]}
 
 // ─── TRADE MODAL ───
-function openModal(tr){editId=tr?tr.id:null;const _mdEl=document.getElementById('f-manualday');if(_mdEl)_mdEl.checked=!!(tr&&tr.manualDay);const _mdcEl=document.getElementById('f-mdcount');if(_mdcEl)_mdcEl.value=(tr&&tr.tradeCount)||'';document.getElementById('modalTitle').textContent=tr?'Edit Trade':'Log New Trade';document.getElementById('btnSave').textContent=tr?'Update Trade':'Log Trade';document.getElementById('f-date').value=tr?tr.date:new Date().toISOString().slice(0,10);document.getElementById('f-instrument').value=tr?tr.instrument:'options';updateTickers();if(tr)document.getElementById('f-ticker').value=tr.ticker;fDir=tr?tr.direction:'Long';updDir();document.getElementById('f-entry').value=tr?tr.entryPrice:'';document.getElementById('f-exit').value=tr?tr.exitPrice:'';document.getElementById('f-qty').value=tr?tr.quantity:'1';document.getElementById('f-sl').value=tr?tr.stopLoss:'';document.getElementById('f-pnl').value=tr?tr.pnl:'';document.getElementById('f-fees').value=tr?tr.fees:'0';fSetup=tr?(tr.strategy||'').split(' + ').filter(s=>s&&s!=='No Strategy Used'):['SOA Levels'];fEmoRating=tr?tr.emotionRating||7:7;fRules=tr?[...(tr.rulesFollowed||[])]:[];document.getElementById('f-notes').value=tr?tr.notes||'':'';const simField=document.getElementById('modal-similar-field');const simBtn=document.getElementById('modal-similar-btn');const simMsg=document.getElementById('modal-similar-msg');if(simMsg)simMsg.textContent='';const simIds=tr?similarTradeIds():[];if(simField){if(tr&&simIds.length){simField.style.display='block';simBtn.textContent=`Apply these tags to ${simIds.length} similar trade${simIds.length!==1?'s':''} on this day`}else simField.style.display='none'}const ssField=document.getElementById('modal-screenshots-field');const ssCont=document.getElementById('modal-screenshots');if(tr&&tr.screenshots&&tr.screenshots.length){ssField.style.display='block';ssCont.innerHTML=tr.screenshots.map(img=>`<img src="${img}" onclick="openScreenshot(this.src)" alt="Trade screenshot">`).join('')}else{ssField.style.display='none';ssCont.innerHTML=''}rSOA();switchModalTab('trade');toggleManualDay();document.getElementById('tradeModal').classList.add('active')}
+let mShots=[];
+function renderModalShots(){const c=document.getElementById('modal-screenshots');if(!c)return;c.innerHTML=mShots.map((img,i)=>`<div class="screenshot-thumb"><img src="${img}" onclick="openScreenshot(this.src)" alt="Trade screenshot"><button class="screenshot-remove" onclick="event.stopPropagation();mShots.splice(${i},1);renderModalShots()">✕</button></div>`).join('')}
+function addModalShot(input){
+  const file=input&&input.files?input.files[0]:input;if(!file)return;
+  if(mShots.length>=3){alert('Max 3 screenshots per trade');return}
+  compressImage(file,600,0.5).then(u=>{mShots.push(u);renderModalShots();if(input&&input.value)input.value=''}).catch(err=>{alert(err.message);if(input&&input.value)input.value=''});
+}
+function openModal(tr){editId=tr?tr.id:null;const _mdEl=document.getElementById('f-manualday');if(_mdEl)_mdEl.checked=!!(tr&&tr.manualDay);const _mdcEl=document.getElementById('f-mdcount');if(_mdcEl)_mdcEl.value=(tr&&tr.tradeCount)||'';document.getElementById('modalTitle').textContent=tr?'Edit Trade':'Log New Trade';document.getElementById('btnSave').textContent=tr?'Update Trade':'Log Trade';document.getElementById('f-date').value=tr?tr.date:new Date().toISOString().slice(0,10);document.getElementById('f-instrument').value=tr?tr.instrument:'options';updateTickers();if(tr)document.getElementById('f-ticker').value=tr.ticker;fDir=tr?tr.direction:'Long';updDir();document.getElementById('f-entry').value=tr?tr.entryPrice:'';document.getElementById('f-exit').value=tr?tr.exitPrice:'';document.getElementById('f-qty').value=tr?tr.quantity:'1';document.getElementById('f-sl').value=tr?tr.stopLoss:'';document.getElementById('f-pnl').value=tr?tr.pnl:'';document.getElementById('f-fees').value=tr?tr.fees:'0';fSetup=tr?(tr.strategy||'').split(' + ').filter(s=>s&&s!=='No Strategy Used'):['SOA Levels'];fEmoRating=tr?tr.emotionRating||7:7;fRules=tr?[...(tr.rulesFollowed||[])]:[];document.getElementById('f-notes').value=tr?tr.notes||'':'';const simField=document.getElementById('modal-similar-field');const simBtn=document.getElementById('modal-similar-btn');const simMsg=document.getElementById('modal-similar-msg');if(simMsg)simMsg.textContent='';const simIds=tr?similarTradeIds():[];if(simField){if(tr&&simIds.length){simField.style.display='block';simBtn.textContent=`Apply these tags to ${simIds.length} similar trade${simIds.length!==1?'s':''} on this day`}else simField.style.display='none'}mShots=tr?[...(tr.screenshots||[])]:[];renderModalShots();rSOA();switchModalTab('trade');toggleManualDay();document.getElementById('tradeModal').classList.add('active')}
 function closeModal(){document.getElementById('tradeModal').classList.remove('active');editId=null}
 function switchModalTab(t){document.querySelectorAll('.modal-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));['trade','soa','notes'].forEach(id=>{document.getElementById('tab-'+id).style.display=id===t?(id==='trade'?'grid':'block'):'none'})}
 function updateTickers(){const s=document.getElementById('f-ticker'),t=document.getElementById('f-instrument').value==='options'?OT:FT;s.innerHTML=t.map(x=>`<option value="${x}">${x}</option>`).join('')}
@@ -4838,7 +4865,10 @@ function toggleManualDay(){
   const lbl=document.getElementById('f-pnl')&&document.getElementById('f-pnl').closest('.field').querySelector('label');
   if(lbl)lbl.textContent=on?'Total P&L for the day ($)':'P&L ($)';
 }
-function saveTrade(){const _md=document.getElementById('f-manualday').checked;const _mdc=parseInt(document.getElementById('f-mdcount').value)||null;const t={manualDay:_md,tradeCount:_md?_mdc:null,id:editId||gId(),date:document.getElementById('f-date').value,instrument:document.getElementById('f-instrument').value,ticker:_md?'DAY':document.getElementById('f-ticker').value,direction:_md?(Number(document.getElementById('f-pnl').value)||0)>=0?'Long':'Short':fDir,entryPrice:document.getElementById('f-entry').value,exitPrice:document.getElementById('f-exit').value,quantity:document.getElementById('f-qty').value,stopLoss:document.getElementById('f-sl').value,pnl:Number(document.getElementById('f-pnl').value)||0,fees:Number(document.getElementById('f-fees').value)||0,strategy:fSetup.join(' + ')||'No Strategy Used',emotionRating:fEmoRating,rulesFollowed:[...fRules],notes:document.getElementById('f-notes').value};t.accountId=editId?(_allTrades.find(x=>x.id===editId)||{}).accountId||null:(curAccount||null);if(editId)_allTrades=_allTrades.map(x=>x.id===editId?{...t,totw:x.totw}:x);else _allTrades.push(t);trades=curAccount?_allTrades.filter(x=>x.accountId===curAccount):_allTrades;svTr(t);chkBdg();chkMilestones();closeModal();ren()}
+function saveTrade(){const _md=document.getElementById('f-manualday').checked;const _mdc=parseInt(document.getElementById('f-mdcount').value)||null;const t={manualDay:_md,tradeCount:_md?_mdc:null,id:editId||gId(),date:document.getElementById('f-date').value,instrument:document.getElementById('f-instrument').value,ticker:_md?'DAY':document.getElementById('f-ticker').value,direction:_md?(Number(document.getElementById('f-pnl').value)||0)>=0?'Long':'Short':fDir,entryPrice:document.getElementById('f-entry').value,exitPrice:document.getElementById('f-exit').value,quantity:document.getElementById('f-qty').value,stopLoss:document.getElementById('f-sl').value,pnl:Number(document.getElementById('f-pnl').value)||0,fees:Number(document.getElementById('f-fees').value)||0,strategy:fSetup.join(' + ')||'No Strategy Used',emotionRating:fEmoRating,rulesFollowed:[...fRules],notes:document.getElementById('f-notes').value,screenshots:[...mShots]};const _prev=editId?_allTrades.find(x=>x.id===editId):null;
+// Editing keeps what the form doesn't show (account, broker account, import source, times, gross P&L), or saving wiped them.
+if(_prev){['brokerAccount','importedFrom','entryTime','exitTime','grossPnl'].forEach(k=>{if(_prev[k]!=null&&t[k]==null)t[k]=_prev[k]});if(_prev.pnl===t.pnl&&_prev.fees===t.fees&&_prev.grossPnl!=null)t.grossPnl=_prev.grossPnl;else delete t.grossPnl}
+t.accountId=editId?(_prev||{}).accountId||null:(curAccount||null);if(editId)_allTrades=_allTrades.map(x=>x.id===editId?{...t,totw:x.totw}:x);else _allTrades.push(t);trades=curAccount?_allTrades.filter(x=>x.accountId===curAccount):_allTrades;svTr(t);chkBdg();chkMilestones();closeModal();ren()}
 function editTr(id){const t=trades.find(x=>x.id===id);if(t)openModal(t)}
 function delTr(id){if(!confirm('Delete this trade?'))return;_allTrades=_allTrades.filter(t=>t.id!==id);trades=curAccount?_allTrades.filter(t=>t.accountId===curAccount):_allTrades;api('DELETE','/api/trades/'+id).catch(err=>console.error(err));ren()}
 function openScreenshot(src){const ov=document.createElement('div');ov.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:20px';ov.onclick=()=>ov.remove();ov.innerHTML=`<img src="${src}" style="max-width:90%;max-height:90%;border-radius:8px;box-shadow:0 8px 32px rgba(0,0,0,0.5)">`;document.body.appendChild(ov)}
@@ -4861,6 +4891,8 @@ document.addEventListener('paste',function(e){
   if(im&&im.classList.contains('active')&&document.getElementById('rv-screenshot-preview')){
     e.preventDefault();handleReviewScreenshot(reviewIndex,f);return;
   }
+  const tm=document.getElementById('tradeModal');
+  if(tm&&tm.classList.contains('active')){e.preventDefault();addModalShot(f);return}
   if(typeof curView!=='undefined'&&curView==='coach'&&typeof coachSetFile==='function'){
     e.preventDefault();coachSetFile(f);
   }

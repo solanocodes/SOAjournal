@@ -345,6 +345,8 @@ const initDB = async () => {
       -- taken on two prop accounts is indistinguishable from the same file
       -- imported twice, and the second account's trades get dropped.
       ALTER TABLE trades ADD COLUMN IF NOT EXISTS broker_account VARCHAR(80) DEFAULT '';
+      ALTER TABLE trades ADD COLUMN IF NOT EXISTS entry_time VARCHAR(20) DEFAULT '';
+      ALTER TABLE trades ADD COLUMN IF NOT EXISTS exit_time VARCHAR(20) DEFAULT '';
 
       -- Normalize legacy M/D/YY and MM/DD/YYYY trade dates to ISO (idempotent)
       UPDATE trades SET date = to_char(

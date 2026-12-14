@@ -138,7 +138,8 @@ app.get('/api/trades', authMiddleware, async (req, res) => {
       fees: parseFloat(r.fees), grossPnl: parseFloat(r.gross_pnl),
       strategy: r.strategy, emotionRating: r.emotion_rating,
       rulesFollowed: r.rules_followed || [], notes: r.notes,
-      screenshots: r.screenshots || [], importedFrom: r.imported_from, accountId: r.account_id, brokerAccount: r.broker_account || '', manualDay: r.manual_day || false, tradeCount: r.trade_count
+      screenshots: r.screenshots || [], importedFrom: r.imported_from, accountId: r.account_id, brokerAccount: r.broker_account || '', manualDay: r.manual_day || false, tradeCount: r.trade_count,
+      entryTime: r.entry_time || '', exitTime: r.exit_time || ''
     }));
     res.json(trades);
   } catch (err) {
@@ -151,8 +152,8 @@ app.post('/api/trades', authMiddleware, async (req, res) => {
   try {
     const t = req.body;
     await pool.query(
-      `INSERT INTO trades (id, user_id, date, instrument, ticker, direction, entry_price, exit_price, quantity, stop_loss, pnl, fees, gross_pnl, strategy, emotion_rating, rules_followed, notes, screenshots, imported_from, account_id, broker_account, manual_day, trade_count)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+      `INSERT INTO trades (id, user_id, date, instrument, ticker, direction, entry_price, exit_price, quantity, stop_loss, pnl, fees, gross_pnl, strategy, emotion_rating, rules_followed, notes, screenshots, imported_from, account_id, broker_account, manual_day, trade_count, entry_time, exit_time)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
        ON CONFLICT (id) DO UPDATE SET
          date=EXCLUDED.date, instrument=EXCLUDED.instrument, ticker=EXCLUDED.ticker,
          direction=EXCLUDED.direction, entry_price=EXCLUDED.entry_price, exit_price=EXCLUDED.exit_price,
@@ -160,18 +161,36 @@ app.post('/api/trades', authMiddleware, async (req, res) => {
          fees=EXCLUDED.fees, gross_pnl=EXCLUDED.gross_pnl, strategy=EXCLUDED.strategy,
          emotion_rating=EXCLUDED.emotion_rating, rules_followed=EXCLUDED.rules_followed,
          notes=EXCLUDED.notes, screenshots=EXCLUDED.screenshots, imported_from=EXCLUDED.imported_from,
-         account_id=EXCLUDED.account_id, broker_account=EXCLUDED.broker_account, manual_day=EXCLUDED.manual_day, trade_count=EXCLUDED.trade_count`,
+         account_id=EXCLUDED.account_id, broker_account=EXCLUDED.broker_account, manual_day=EXCLUDED.manual_day, trade_count=EXCLUDED.trade_count,
+         entry_time=EXCLUDED.entry_time, exit_time=EXCLUDED.exit_time`,
       [t.id, req.user.id, t.date, t.instrument||'futures', t.ticker, t.direction,
        t.entryPrice||'', t.exitPrice||'', t.quantity||'1', t.stopLoss||'',
        t.pnl||0, t.fees||0, t.grossPnl||t.pnl||0, t.strategy||'No Strategy Used',
        t.emotionRating||7, t.rulesFollowed||[], t.notes||'',
-       t.screenshots||[], t.importedFrom||'', t.accountId||null, String(t.brokerAccount||'').slice(0,80), !!t.manualDay, t.tradeCount||null]
+       t.screenshots||[], t.importedFrom||'', t.accountId||null, String(t.brokerAccount||'').slice(0,80), !!t.manualDay, t.tradeCount||null, String(t.entryTime||'').slice(0,20), String(t.exitTime||'').slice(0,20)]
     );
     res.json({ success: true });
   } catch (err) {
     console.error('Save trade error:', err);
     res.status(500).json({ error: 'Server error' });
   }
+});
+
+// Fill in entry/exit times on trades imported before times were recorded. Only
+// ever writes a time where none is stored, so it cannot overwrite anything.
+app.post('/api/trades/times', authMiddleware, async (req, res) => {
+  try {
+    const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 2000);
+    let n = 0;
+    for (const it of items) {
+      const r = await pool.query(
+        `UPDATE trades SET entry_time = $3, exit_time = $4
+          WHERE id = $1 AND user_id = $2 AND COALESCE(entry_time, '') = ''`,
+        [String(it.id || ''), req.user.id, String(it.entryTime || '').slice(0, 20), String(it.exitTime || '').slice(0, 20)]);
+      n += r.rowCount;
+    }
+    res.json({ success: true, updated: n });
+  } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
 });
 
 app.post('/api/trades/bulk', authMiddleware, async (req, res) => {
@@ -192,14 +211,14 @@ app.post('/api/trades/bulk', authMiddleware, async (req, res) => {
               notes=EXCLUDED.notes, screenshots=EXCLUDED.screenshots, imported_from=EXCLUDED.imported_from`
           : `ON CONFLICT (id) DO NOTHING`;
         await client.query(
-          `INSERT INTO trades (id, user_id, date, instrument, ticker, direction, entry_price, exit_price, quantity, stop_loss, pnl, fees, gross_pnl, strategy, emotion_rating, rules_followed, notes, screenshots, imported_from, account_id, broker_account, manual_day, trade_count)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+          `INSERT INTO trades (id, user_id, date, instrument, ticker, direction, entry_price, exit_price, quantity, stop_loss, pnl, fees, gross_pnl, strategy, emotion_rating, rules_followed, notes, screenshots, imported_from, account_id, broker_account, manual_day, trade_count, entry_time, exit_time)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
            ${conflictClause}`,
           [t.id, req.user.id, t.date, t.instrument||'futures', t.ticker, t.direction,
            t.entryPrice||'', t.exitPrice||'', t.quantity||'1', t.stopLoss||'',
            t.pnl||0, t.fees||0, t.grossPnl||t.pnl||0, t.strategy||'No Strategy Used',
            t.emotionRating||7, t.rulesFollowed||[], t.notes||'',
-           t.screenshots||[], t.importedFrom||'', t.accountId||null, String(t.brokerAccount||'').slice(0,80), !!t.manualDay, t.tradeCount||null]
+           t.screenshots||[], t.importedFrom||'', t.accountId||null, String(t.brokerAccount||'').slice(0,80), !!t.manualDay, t.tradeCount||null, String(t.entryTime||'').slice(0,20), String(t.exitTime||'').slice(0,20)]
         );
       }
       await client.query('COMMIT');
@@ -1097,6 +1116,17 @@ function tickerRoot(t) {
   const m = s.match(/^([A-Z0-9]+?)[FGHJKMNQUVXZ]\d{1,4}$/);
   return m ? m[1] : s;
 }
+// Day first, then the time the position was opened. Trades imported before
+// times were recorded have none and keep their import order within the day.
+function sortTradesChrono(rows) {
+  return rows.map((r, i) => [r, i]).sort((A, B) => {
+    const a = A[0], b = B[0];
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.et && b.et && a.et !== b.et) return a.et < b.et ? -1 : 1;
+    return A[1] - B[1];
+  }).map(x => x[0]);
+}
+function hhmm(ts) { const m = String(ts || '').match(/(\d{2}:\d{2}(?::\d{2})?)$/); return m ? m[1] : ''; }
 function groupCopyTrades(rows) {
   const out = [];
   const open = new Map();
@@ -1120,7 +1150,7 @@ function groupCopyTrades(rows) {
       hit.rules_followed = Math.max(hit.rules_followed, r.rules_followed);
       continue;
     }
-    const g = { date: r.date, ticker: r.ticker, direction: r.direction, pnl: r.pnl, strategy: r.strategy,
+    const g = { date: r.date, et: r.et || '', xt: r.xt || '', ticker: r.ticker, direction: r.direction, pnl: r.pnl, strategy: r.strategy,
       emotion: r.emotion, rules_followed: r.rules_followed, notes: r.notes || '',
       copies: [{ account: acct || '', pnl: r.pnl }], _accts: new Set(acct ? [acct] : []), _ep: ep, _xp: xp };
     out.push(g);
@@ -1131,6 +1161,7 @@ function groupCopyTrades(rows) {
 }
 function decisionView(g, noteCap) {
   const o = { date: g.date, ticker: g.ticker, direction: g.direction, pnl: g.pnl, strategy: g.strategy,
+    opened: hhmm(g.et) || null, closed: hhmm(g.xt) || null,
     emotion: g.emotion, rules_followed: g.rules_followed,
     notes: g.notes.length > noteCap ? g.notes.slice(0, noteCap) + '…' : g.notes };
   if (g.copies.length > 1) {
@@ -1142,13 +1173,13 @@ function decisionView(g, noteCap) {
 async function loadCoachTrades(userId) {
   const rows = (await pool.query(
     `SELECT date, ticker, direction, pnl, strategy, emotion_rating, rules_followed, notes, entry_price, exit_price,
-            COALESCE(NULLIF(broker_account, ''), account_id::text, '') AS acct
+            COALESCE(NULLIF(broker_account, ''), account_id::text, '') AS acct, COALESCE(entry_time, '') AS et, COALESCE(exit_time, '') AS xt
        FROM trades WHERE user_id = $1 ORDER BY date ASC, created_at ASC, id ASC`, [userId]
   )).rows.map(r => ({ date: normDateStr(r.date), ticker: r.ticker, direction: r.direction,
     pnl: parseFloat(r.pnl), strategy: r.strategy, emotion: r.emotion_rating,
     rules_followed: (r.rules_followed||[]).length, notes: r.notes || '',
-    entry: r.entry_price, exit: r.exit_price, acct: r.acct || '' }));
-  const sorted = rows.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+    entry: r.entry_price, exit: r.exit_price, acct: r.acct || '', et: r.et, xt: r.xt }));
+  const sorted = sortTradesChrono(rows);
   return { fills: rows.length, decisions: groupCopyTrades(sorted) };
 }
 
@@ -1172,7 +1203,7 @@ async function coachTool(name, input, userId) {
     const lim = Math.min(input.limit || 20, 50);
     const picked = rows.slice(-lim);
     const fills = rows.reduce((a, g) => a + g.copies.length, 0);
-    const base = { ...aggr(rows), note: 'Each trade below is ONE decision. count and win_rate are per decision. A trade with copied_across_accounts was copy-traded: the same entry placed on several prop accounts at once, so it is one decision, one result, and counts once against any trades-per-day or losses-per-day rule. pnl is the combined P&L across the copies.',
+    const base = { ...aggr(rows), note: 'Each trade below is ONE decision. count and win_rate are per decision. A trade with copied_across_accounts was copy-traded: the same entry placed on several prop accounts at once, so it is one decision, one result, and counts once against any trades-per-day or losses-per-day rule. pnl is the combined P&L across the copies. Trades are listed oldest first in the order they happened: opened and closed are the broker fill times. A trade with opened null was imported before times were recorded, so its order within that day is only the import order: do not judge a sequence-dependent rule (e.g. "stop after 2 losses") from those without asking the trader.',
       account_fills: fills };
     let cap = 2000, out;
     do { out = { ...base, trades: picked.map(g => decisionView(g, cap)) }; cap = Math.floor(cap / 2); }
@@ -2015,7 +2046,7 @@ async function nudgeData(user) {
   const [tr, plan, dj, lastQuiet, mem] = await Promise.all([
     pool.query(`SELECT date, ticker, direction, pnl, strategy, emotion_rating, rules_followed, notes, entry_price, exit_price,
                        COALESCE(NULLIF(broker_account, ''), account_id::text, '') AS acct, manual_day, trade_count,
-                       ${JOURNALED_TRADE} AS journaled
+                       COALESCE(entry_time, '') AS et, COALESCE(exit_time, '') AS xt, ${JOURNALED_TRADE} AS journaled
                   FROM trades WHERE user_id = $1 ORDER BY created_at ASC, id ASC`, [user.id]),
     pool.query('SELECT max_loss_per_trade, max_loss_per_day, max_trades_per_day, personal_rules FROM risk_plans WHERE user_id = $1', [user.id]),
     pool.query(`SELECT date, lessons, observations, gameplan FROM daily_journals WHERE user_id = $1 AND ${JOURNALED_DJ}`, [user.id]),
@@ -2025,7 +2056,8 @@ async function nudgeData(user) {
   const rows = tr.rows.map(r => ({
     date: normDateStr(r.date), ticker: r.ticker, direction: r.direction, pnl: parseFloat(r.pnl) || 0, strategy: r.strategy,
     emotion: r.emotion_rating, rules_followed: (r.rules_followed || []).length, notes: r.notes || '',
-    entry: r.entry_price, exit: r.exit_price, acct: r.acct || '', manual: r.manual_day, count: r.trade_count, journaled: r.journaled }));
+    entry: r.entry_price, exit: r.exit_price, acct: r.acct || '', manual: r.manual_day, count: r.trade_count, journaled: r.journaled,
+    et: r.et, xt: r.xt }));
   const p = plan.rows[0] || {};
   const journals = {};
   dj.rows.forEach(j => { journals[normDateStr(j.date)] = j; });
@@ -2039,7 +2071,7 @@ async function nudgeData(user) {
 // account (each prop account has its own); trade counts are per decision, so a
 // copy-traded entry counts once.
 function dayFindings(data, day) {
-  const rows = data.rows.filter(r => r.date === day);
+  const rows = sortTradesChrono(data.rows.filter(r => r.date === day));
   const lim = data.lim;
   const out = { day, traded: rows.length > 0, journaled: !!data.journals[day] || rows.some(r => r.journaled), breaks: [], decisions: [] };
   if (!rows.length) return out;
@@ -2097,7 +2129,7 @@ function factsForDelta(user, f, data) {
   return L.join('\n');
 }
 function decisionLines(decs) {
-  return decs.slice(-12).map(d => `- ${d.date} ${d.ticker} ${d.direction} ${usd(d.pnl)}` +
+  return decs.slice(-12).map(d => `- ${d.date}${d.et ? ' ' + hhmm(d.et) + (d.xt ? '→' + hhmm(d.xt) : '') : ''} ${d.ticker} ${d.direction} ${usd(d.pnl)}` +
     (d.copies.length > 1 ? ` (copied on ${d.copies.length} accounts)` : '') + (d.strategy && d.strategy !== 'No Strategy Used' ? ` [${d.strategy}]` : '') +
     (d.notes ? ` — note: "${String(d.notes).slice(0, 300).replace(/\s+/g, ' ')}"` : '')).join('\n');
 }
