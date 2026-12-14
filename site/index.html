@@ -732,6 +732,7 @@ input,select,textarea,button{font-family:inherit;outline:none}
 .cal-day.green .cal-pnl{color:#5ee38a!important}
 .cal-day.green .cal-num{color:var(--text-primary,#fff)}
 .cal-day.red{border-color:var(--red-border);background:var(--red-bg)}
+.stu-dc{margin-top:12px;padding:14px 16px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-card)}.stu-dc-t{font-size:14px;font-weight:700;margin-bottom:4px}.stu-dc-s{font-size:12px;color:var(--text-muted);line-height:1.6;margin-bottom:10px}.stu-dc-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}.stu-dc-in{background:var(--bg-deep);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;color:var(--text-primary);font-family:var(--mono);font-size:12px}.stu-dc-msg{font-size:12px;color:var(--text-muted)}.stu-dc-prev{white-space:pre-wrap;font-family:var(--sans);font-size:12.5px;line-height:1.55;background:var(--bg-deepest);border:1px solid var(--border);border-radius:var(--radius);padding:12px;margin-top:8px;color:var(--text-secondary)}
 .cal-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 18px}.cal-stat{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:16px 20px;min-height:84px}.cal-stat-l{font-size:13px;color:var(--text-muted);display:flex;align-items:center;gap:6px}.cal-stat-n{font-family:var(--mono);font-size:10px;opacity:.7}.cal-stat-v{font-family:var(--mono);font-size:24px;font-weight:800;margin-top:6px;color:var(--text-primary)}.cal-stat-g{display:flex;flex-direction:column;align-items:center}.cal-stat-wl{display:flex;gap:10px;font-family:var(--mono);font-size:10px;color:var(--text-muted);margin-top:2px}@media(max-width:768px){.cal-stats{grid-template-columns:1fr}}
 .cal-empty{background:transparent;border-color:transparent}
 .cal-num{font-weight:700;font-size:16px;color:var(--text-secondary)}
@@ -1710,7 +1711,7 @@ function rMentor(el){if(!isMentor){el.innerHTML='<div class="empty-state"><div c
   if(!_studentsLoaded){el.innerHTML='<div class="empty-state fade-up"><div class="empty-icon">⏳</div><h3 class="empty-title">Loading students...</h3></div>';api('GET','/api/mentor/students').then(data=>{_cachedStudents=data||[];_studentsLoaded=true;ren()}).catch(err=>{console.error(err);el.innerHTML='<div class="empty-state"><div class="empty-icon">⚠️</div><h3 class="empty-title">Failed to load students</h3></div>'});return}
   if(!_cachedStudents.length){el.innerHTML=`<div class="empty-state fade-up"><div class="empty-icon">👥</div><h3 class="empty-title">No students yet</h3></div>`;return}
   let h='<h3 style="font-size:18px;font-weight:700;margin-bottom:20px" class="fade-up">★ Mentor Panel</h3><div class="card" id="pbBox" style="margin-bottom:18px"><div style="font-size:15px;font-weight:700;margin-bottom:4px">SOA Playbook</div><div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;line-height:1.6">Your written system, taught to <strong style="color:var(--text-secondary)">every student&rsquo;s Delta</strong>. Delta judges their setups, entries, and rule breaks against this instead of generic trading advice &mdash; and uses your terminology back at them.</div><textarea id="pbText" class="dj-textarea" style="min-height:150px;font-size:12.5px" placeholder="Paste your SOA system here: entry criteria, setup definitions, rules, size guidance, when not to trade"></textarea><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center"><button class="btn-primary" onclick="savePlaybook()">Save playbook</button><label class="btn-sm" style="cursor:pointer">Upload .docx<input type="file" accept=".docx,.txt,.md" style="display:none" onchange="pbUpload(this)"></label><span id="pbMsg" style="font-size:12px;color:var(--text-muted)"></span></div><div id="pbMeta" style="font-size:11px;color:var(--text-muted);margin-top:8px"></div></div><div id="mentorInsights"></div><div class="mentor-student-list">';
-  _cachedStudents.forEach((s,i)=>{const isV=mViewUser===s.username;h+=`<div class="mentor-student-row${isV?' active':''} fade-up stagger-${Math.min(i+1,8)}" onclick="mViewUser=mViewUser==='${s.username}'?null:'${s.username}';if(mViewUser)loadStuDetail('${s.id}','${s.username}');ren()"><div><div class="mentor-student-name">${esc(s.fullName)}</div><div style="font-family:var(--mono);font-size:10px;color:var(--text-muted)">@${esc(s.username)}</div></div><div class="mentor-student-stats"><span>${s.tradeCount} trades</span>${s.tradeCount>0?`<span style="color:${s.totalPnl>=0?'var(--green)':'var(--red)'}">${f$(s.totalPnl)}</span><span>${s.winRate.toFixed(0)}% WR</span><span>${s.avgEmotion.toFixed(1)} emo</span>`:'<span style="color:var(--text-muted)">No trades yet</span>'}</div></div>`;
+  _cachedStudents.forEach((s,i)=>{const isV=mViewUser===s.username;h+=`<div class="mentor-student-row${isV?' active':''} fade-up stagger-${Math.min(i+1,8)}" onclick="mViewUser=mViewUser==='${s.username}'?null:'${s.username}';if(mViewUser)loadStuDetail('${s.id}','${s.username}');ren()"><div><div class="mentor-student-name">${esc(s.fullName)}</div><div style="font-family:var(--mono);font-size:10px;color:var(--text-muted)">@${esc(s.username)}${s.discordLinked?' · <span style="color:var(--green)">1:1 linked</span>':''}</div></div><div class="mentor-student-stats"><span>${s.tradeCount} trades</span>${s.tradeCount>0?`<span style="color:${s.totalPnl>=0?'var(--green)':'var(--red)'}">${f$(s.totalPnl)}</span><span>${s.winRate.toFixed(0)}% WR</span><span>${s.avgEmotion.toFixed(1)} emo</span>`:'<span style="color:var(--text-muted)">No trades yet</span>'}</div></div>`;
     if(isV){
       const det=_cachedStudentDetail[s.username];
       h+=`<div class="fade-in" style="margin-bottom:16px"><div class="stats-grid" style="margin:12px 0"><div class="stat-card"><div class="stat-label">Net P&L</div><div class="stat-value" style="color:${s.totalPnl>=0?'var(--green)':'var(--red)'};font-size:20px">${f$(s.totalPnl)}</div></div><div class="stat-card"><div class="stat-label">Win Rate</div><div class="stat-value" style="font-size:20px">${s.winRate.toFixed(1)}%</div></div><div class="stat-card"><div class="stat-label">Avg Emotion</div><div class="stat-value" style="font-size:20px">${s.avgEmotion.toFixed(1)}/10</div></div><div class="stat-card"><div class="stat-label">Total Trades</div><div class="stat-value" style="font-size:20px">${s.tradeCount}</div></div></div>`;
@@ -1721,7 +1722,7 @@ function rMentor(el){if(!isMentor){el.innerHTML='<div class="empty-state"><div c
           ? 'Can also reset it themselves with their security question.'
           : 'No security question on this account &mdash; a reset here is the only way back in.'}</span>
         <span class="stu-pw" id="stupw-${s.id}"></span>
-      </div>`;
+      </div>`+stuDiscordHTML(s);
       h+=`</div>`;
     }
   });
@@ -1816,6 +1817,46 @@ function loadMentorInsights(){
   if(_mentorInsights){render(_mentorInsights);return}
   el.innerHTML='<div class="mi-clear">Loading Delta\'s flags…</div>';
   api('GET','/api/mentor/insights').then(d=>{_mentorInsights=d||[];render(_mentorInsights)}).catch(()=>{el.innerHTML=''});
+}
+function stuDiscordHTML(s){
+  const nm=esc(s.firstName||s.fullName);
+  let h='<div class="stu-dc" onclick="event.stopPropagation()"><div class="stu-dc-t">1:1 channel check-ins</div>';
+  if(s.discordLinked){
+    const ln=s.lastNudge?s.lastNudge.split(' '):null;
+    h+='<div class="stu-dc-s"><span style="color:var(--green)">✓ Linked</span> &middot; each weekday at 6pm ET, if '+nm+' broke a risk-plan limit or traded without journaling, they get questions in their channel.'+
+       (ln?' Last check-in: <strong>'+esc(ln[0])+'</strong> ('+esc((ln[1]||'').replace(/,/g,', '))+').':' No check-ins sent yet.')+'</div>'+
+       '<div class="stu-dc-row"><button class="btn-sm" onclick="previewStuDiscord('+s.id+')">Preview tonight&rsquo;s check-in</button>'+
+       '<button class="btn-sm" onclick="document.getElementById(\'dcform-'+s.id+'\').style.display=\'flex\'">Re-link</button>'+
+       '<button class="btn-sm" onclick="unlinkStuDiscord('+s.id+')">Unlink</button></div>'+
+       '<div class="stu-dc-row" id="dcform-'+s.id+'" style="display:none">';
+  }else{
+    h+='<div class="stu-dc-s">Link '+nm+'&rsquo;s 1:1 channel and the journal will post questions there when they break a limit or skip journaling. In the channel: Edit Channel &rarr; Integrations &rarr; Webhooks &rarr; New Webhook &rarr; Copy Webhook URL, then paste it here.</div>'+
+       '<div class="stu-dc-row" id="dcform-'+s.id+'">';
+  }
+  h+='<input class="stu-dc-in" id="dcurl-'+s.id+'" placeholder="https://discord.com/api/webhooks/..." style="flex:1;min-width:220px">'+
+     '<button class="btn-primary" onclick="linkStuDiscord('+s.id+')">Link Discord</button></div>'+
+     '<div class="stu-dc-msg" id="dcmsg-'+s.id+'"></div><pre class="stu-dc-prev" id="dcprev-'+s.id+'" style="display:none"></pre></div>';
+  return h;
+}
+function linkStuDiscord(id){
+  const url=(document.getElementById('dcurl-'+id)||{}).value||'';const msg=document.getElementById('dcmsg-'+id);
+  if(!url.trim()){msg.textContent='Paste the webhook URL first.';return}
+  msg.textContent='Sending a welcome message to the channel...';
+  api('POST','/api/mentor/student/'+id+'/discord',{url:url.trim()}).then(()=>{
+    const s=_cachedStudents.find(x=>x.id===id);if(s)s.discordLinked=true;ren();
+    setTimeout(()=>{const m=document.getElementById('dcmsg-'+id);if(m)m.textContent='Linked. A welcome message was posted in the channel. Check it landed in the right one.'},0);
+  }).catch(e=>{msg.textContent=e.message});
+}
+function unlinkStuDiscord(id){
+  if(!confirm('Stop sending check-ins to this student\'s channel?'))return;
+  api('DELETE','/api/mentor/student/'+id+'/discord').then(()=>{const s=_cachedStudents.find(x=>x.id===id);if(s){s.discordLinked=false;s.lastNudge=''}ren()}).catch(e=>alert(e.message));
+}
+function previewStuDiscord(id){
+  const pre=document.getElementById('dcprev-'+id),msg=document.getElementById('dcmsg-'+id);msg.textContent='Checking today...';
+  api('GET','/api/mentor/student/'+id+'/discord/preview').then(d=>{
+    msg.textContent=d.preview?'If tonight\'s check ran now, this is what they would get:':'Nothing to flag today. No message would be sent.';
+    pre.style.display=d.preview?'block':'none';pre.textContent=d.preview||'';
+  }).catch(e=>{msg.textContent=e.message});
 }
 function resetStudentPw(id,name){
   if(!confirm('Reset the password for '+name+"?\\n\\nTheir current password stops working immediately and you will need to send them the temporary one."))return;

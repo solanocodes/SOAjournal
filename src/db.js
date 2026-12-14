@@ -51,7 +51,7 @@ const OWNED_TABLES = [
   ['user_settings', 'user_id'], ['coach_messages', 'user_id'], ['coach_memory', 'user_id'],
   ['accounts', 'user_id'], ['payouts', 'user_id'], ['prop_costs', 'user_id'], ['mentor_notes', 'mentor_id'],
   ['app_state', 'key'], ['ots_cohorts', 'start_date'], ['ots_members', 'user_id'],
-  ['ots_reflections', 'user_id']
+  ['ots_reflections', 'user_id'], ['discord_nudges', 'user_id']
 ];
 
 async function reserveTableNames(client) {
@@ -381,6 +381,22 @@ const initDB = async () => {
       CREATE INDEX IF NOT EXISTS idx_ots_members_user ON ots_members(user_id);
       CREATE INDEX IF NOT EXISTS idx_ots_refl_user ON ots_reflections(user_id);
       CREATE INDEX IF NOT EXISTS idx_ots_refl_date ON ots_reflections(date);
+
+      -- A student's 1:1 Discord channel. The webhook URL is the address: one
+      -- made inside a student's channel can only post there.
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_webhook TEXT DEFAULT '';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_linked_at TIMESTAMP;
+      CREATE TABLE IF NOT EXISTS discord_nudges (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        date VARCHAR(10) NOT NULL,
+        kinds TEXT DEFAULT '',
+        message TEXT DEFAULT '',
+        ok BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        UNIQUE (user_id, date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_discord_nudges_user ON discord_nudges(user_id);
 
       -- Seed the first cohort. Safe to re-run: the name is unique and the start
       -- date is only written once, so editing it later in the app sticks.

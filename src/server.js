@@ -693,7 +693,9 @@ app.get('/api/mentor/students', authMiddleware, mentorOnly, async (req, res) => 
             SELECT t.date AS d FROM trades t WHERE t.user_id = u.id AND ${JOURNALED_TRADE}
           ) jd) as last_journal_date,
         (SELECT AVG(t.emotion_rating) FROM trades t WHERE t.user_id = u.id) as avg_emotion,
-        COALESCE(u.security_question, '') <> '' AS can_self_recover
+        COALESCE(u.security_question, '') <> '' AS can_self_recover,
+        COALESCE(u.discord_webhook, '') <> '' AS discord_linked,
+        (SELECT n.date || ' ' || n.kinds FROM discord_nudges n WHERE n.user_id = u.id AND n.ok ORDER BY n.date DESC LIMIT 1) AS last_nudge
        FROM users u WHERE u.is_mentor = FALSE ORDER BY u.username`
     );
     const result = students.rows.map(s => ({
@@ -702,7 +704,8 @@ app.get('/api/mentor/students', authMiddleware, mentorOnly, async (req, res) => 
       wins: parseInt(s.wins), winRate: s.trade_count > 0 ? (s.wins / s.trade_count * 100) : 0,
       lastTradeDate: s.last_trade_date, lastJournalDate: s.last_journal_date,
       avgEmotion: s.avg_emotion ? parseFloat(s.avg_emotion) : 0,
-      canSelfRecover: s.can_self_recover
+      canSelfRecover: s.can_self_recover,
+      discordLinked: !!s.discord_linked, lastNudge: s.last_nudge || ''
     }));
     res.json(result);
   } catch (err) {
@@ -1974,6 +1977,189 @@ function startRollCall() {
   }, 60000);
 }
 
+// ═══════════════════════════════════
+// 1:1 CHANNEL CHECK-INS
+// ═══════════════════════════════════
+// Each student's 1:1 Discord channel can be linked to their journal by saving a
+// webhook made inside that channel. Every weekday evening the journal looks at
+// the day and, if the student broke a limit in their risk plan or traded without
+// journaling, posts questions into that channel for them to answer there. The
+// mentor follows up in the same thread. At most one message per student a day.
+
+const DISCORD_HOOK_RE = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d{5,30}\/[\w-]{20,120}$/;
+const APP_URL = 'https://app.simplyoptionsacademy.com';
+const NUDGE_QUIET_DAYS = 3;   // weekdays with no trades and no journal before a check-in
+const NUDGE_QUIET_EVERY = 7;  // days between repeat quiet check-ins
+
+async function postToHook(url, payload) {
+  const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'wait=true', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'SOA Journal', allowed_mentions: { parse: [] }, ...payload })
+  });
+  if (!r.ok) {
+    let detail = ''; try { detail = (await r.json()).message || ''; } catch (e) {}
+    return { ok: false, status: r.status, detail };
+  }
+  return { ok: true };
+}
+
+function weekdaysBetween(fromIso, toIso) {
+  let n = 0; let d = fromIso;
+  while (d < toIso) { d = addDays(d, 1); const w = new Date(d + 'T12:00:00Z').getUTCDay(); if (w !== 0 && w !== 6) n++; }
+  return n;
+}
+function addDays(iso, k) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); }
+
+// What happened today, judged against the student's own risk plan. Loss limits
+// are per account (each prop account has its own), trade counts are per decision
+// so a copy-traded entry counts once.
+async function nudgeFindings(user, today) {
+  const [tr, plan, jd, lastAct, lastQuiet] = await Promise.all([
+    pool.query(`SELECT date, ticker, direction, pnl, strategy, emotion_rating, rules_followed, notes, entry_price, exit_price,
+                       COALESCE(NULLIF(broker_account, ''), account_id::text, '') AS acct, manual_day, trade_count
+                  FROM trades WHERE user_id = $1
+                 ORDER BY created_at ASC, id ASC`, [user.id]),
+    pool.query('SELECT max_loss_per_trade, max_loss_per_day, max_trades_per_day FROM risk_plans WHERE user_id = $1', [user.id]),
+    pool.query(`SELECT 1 FROM daily_journals WHERE user_id = $1 AND date = $2 AND ${JOURNALED_DJ}
+                UNION SELECT 1 FROM trades WHERE user_id = $1 AND date = $2 AND ${JOURNALED_TRADE} LIMIT 1`, [user.id, today]),
+    pool.query(`SELECT MAX(d) AS d FROM (
+                  SELECT date AS d FROM daily_journals WHERE user_id = $1 AND ${JOURNALED_DJ}
+                  UNION ALL SELECT date AS d FROM trades WHERE user_id = $1) x`, [user.id]),
+    pool.query(`SELECT MAX(date) AS d FROM discord_nudges WHERE user_id = $1 AND kinds LIKE '%quiet%' AND ok`, [user.id])
+  ]);
+  const rows = tr.rows.filter(r => normDateStr(r.date) === today).map(r => ({
+    date: today, ticker: r.ticker, direction: r.direction, pnl: parseFloat(r.pnl) || 0, strategy: r.strategy,
+    emotion: r.emotion_rating, rules_followed: (r.rules_followed || []).length, notes: r.notes || '',
+    entry: r.entry_price, exit: r.exit_price, acct: r.acct || '', manual: r.manual_day, count: r.trade_count }));
+  const p = plan.rows[0] || {};
+  const lim = { trade: parseFloat(p.max_loss_per_trade) || 0, day: parseFloat(p.max_loss_per_day) || 0, n: parseInt(p.max_trades_per_day) || 0 };
+  const out = { traded: rows.length > 0, journaled: jd.rows.length > 0, breaks: [] };
+
+  if (rows.length) {
+    // A manual day entry stands for trade_count trades with no executions.
+    const nDec = groupCopyTrades(rows.filter(r => !r.manual)).length +
+      rows.filter(r => r.manual).reduce((a, r) => a + (r.count || 1), 0);
+    if (lim.n > 0 && nDec > lim.n) out.breaks.push({ kind: 'trades', text: `You took **${nDec} trades** today. Your plan says **${lim.n} max**.` });
+    if (lim.day > 0) {
+      const byAcct = {};
+      rows.forEach(r => { const k = r.acct || 'all'; byAcct[k] = (byAcct[k] || 0) + r.pnl; });
+      const worst = Object.entries(byAcct).sort((a, b) => a[1] - b[1])[0];
+      if (worst && worst[1] < -lim.day * 1.02) out.breaks.push({ kind: 'day_loss', text: `You lost **$${Math.abs(worst[1]).toFixed(2)}** on ${worst[0] === 'all' ? 'the day' : 'account ' + worst[0]}. Your daily max loss is **$${lim.day.toFixed(2)}**.` });
+    }
+    if (lim.trade > 0) {
+      const big = rows.filter(r => !r.manual).sort((a, b) => a.pnl - b.pnl)[0];
+      if (big && big.pnl < -lim.trade * 1.02) out.breaks.push({ kind: 'trade_loss', text: `One ${esc2(big.ticker)} trade lost **$${Math.abs(big.pnl).toFixed(2)}**. Your max loss per trade is **$${lim.trade.toFixed(2)}**.` });
+    }
+  } else {
+    const since = [normDateStr(lastAct.rows[0] && lastAct.rows[0].d || ''), user.discord_linked_at ? new Date(user.discord_linked_at).toISOString().slice(0, 10) : '']
+      .filter(Boolean).sort().pop();
+    const lq = lastQuiet.rows[0] && lastQuiet.rows[0].d;
+    if (since && weekdaysBetween(since, today) >= NUDGE_QUIET_DAYS && (!lq || lq <= addDays(today, -NUDGE_QUIET_EVERY))) out.quiet = since;
+  }
+  return out;
+}
+function esc2(s) { return String(s || '').replace(/[*_`~|>]/g, ''); }
+
+function nudgeMessage(user, f) {
+  const nm = user.first_name || user.username;
+  const kinds = [], parts = [];
+  if (f.breaks.length) {
+    kinds.push('rules');
+    parts.push(`**Rule check — ${f.breaks.length === 1 ? 'one limit' : f.breaks.length + ' limits'} broken today**\n` + f.breaks.map(b => '• ' + b.text).join('\n') +
+      `\n\nAnswer these here:\n1. What was going on right before you went past the limit?\n2. What were you feeling in that moment?\n3. What's the one thing you'll do tomorrow so it doesn't happen again?`);
+  }
+  if (f.traded && !f.journaled) {
+    kinds.push('journal');
+    parts.push(`**You traded today but haven't journaled.**\n` +
+      (f.breaks.length ? `Get your debrief in tonight: ${APP_URL}` : `Answer here, then do your debrief with Delta: ${APP_URL}\n1. What was your best decision today?\n2. What was your worst one?\n3. Did you follow your plan? If not, where did it slip?`));
+  }
+  if (f.quiet) {
+    kinds.push('quiet');
+    parts.push(`**Haven't seen you in the journal since ${f.quiet}.**\nWhat's going on: taking a planned break, or is something getting in the way? Reply here and let's talk it through.`);
+  }
+  if (!parts.length) return null;
+  return { kinds, content: `Hey ${esc2(nm)} 👋\n\n` + parts.join('\n\n') + `\n\n_Reply in this channel. Sean will follow up._` };
+}
+
+async function runNudge(user, today, { send = true } = {}) {
+  const f = await nudgeFindings(user, today);
+  const m = nudgeMessage(user, f);
+  if (!m) return { sent: false, reason: 'nothing to flag', findings: f };
+  if (!send) return { sent: false, preview: m.content, kinds: m.kinds, findings: f };
+  const r = await postToHook(user.discord_webhook, { content: m.content.slice(0, 1990) });
+  await pool.query(
+    `INSERT INTO discord_nudges (user_id, date, kinds, message, ok) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (user_id, date) DO UPDATE SET kinds = EXCLUDED.kinds, message = EXCLUDED.message, ok = EXCLUDED.ok, created_at = NOW()`,
+    [user.id, today, m.kinds.join(','), m.content, r.ok]);
+  if (!r.ok) console.error('Check-in to', user.username, 'failed:', r.status, r.detail);
+  return { sent: r.ok, kinds: m.kinds, error: r.ok ? null : 'Discord returned ' + r.status + (r.detail ? ' (' + r.detail + ')' : '') };
+}
+
+async function runAllNudges() {
+  const today = etTodayStr();
+  const users = (await pool.query(
+    `SELECT u.id, u.username, u.first_name, u.discord_webhook, u.discord_linked_at FROM users u
+      WHERE u.discord_webhook <> '' AND NOT EXISTS (SELECT 1 FROM discord_nudges n WHERE n.user_id = u.id AND n.date = $1)`, [today])).rows;
+  let sent = 0;
+  for (const u of users) {
+    try { const r = await runNudge(u, today); if (r.sent) sent++; }
+    catch (e) { console.error('Check-in error for', u.username, e.message); }
+  }
+  return { checked: users.length, sent };
+}
+
+function startNudges() {
+  setInterval(async () => {
+    try {
+      const p = etParts();
+      if (p.weekday === 'Sat' || p.weekday === 'Sun') return;
+      if (parseInt(p.hour, 10) * 60 + parseInt(p.minute, 10) < 18 * 60) return; // 6pm ET, after the 5:30 roll call
+      const dateKey = `${p.year}-${p.month}-${p.day}`;
+      const last = (await pool.query("SELECT value FROM app_state WHERE key = 'nudges_last'")).rows[0];
+      if (last && last.value === dateKey) return;
+      await pool.query("INSERT INTO app_state (key, value) VALUES ('nudges_last', $1) ON CONFLICT (key) DO UPDATE SET value = $1", [dateKey]);
+      const out = await runAllNudges();
+      console.log('1:1 check-ins:', out.sent + ' sent of ' + out.checked + ' linked');
+    } catch (e) { console.error('Check-in scheduler error:', e.message); }
+  }, 60000);
+}
+
+app.post('/api/mentor/student/:id/discord', authMiddleware, mentorOnly, async (req, res) => {
+  try {
+    const url = String(req.body.url || '').trim().replace(/\?.*$/, '');
+    if (!DISCORD_HOOK_RE.test(url)) return res.status(400).json({ error: 'That is not a Discord webhook URL. In the channel: Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL.' });
+    const u = (await pool.query('SELECT id, username, first_name FROM users WHERE id = $1 AND is_mentor = FALSE', [req.params.id])).rows[0];
+    if (!u) return res.status(404).json({ error: 'Student not found' });
+    const nm = u.first_name || u.username;
+    const r = await postToHook(url, { content:
+      `Hey ${esc2(nm)} 👋 this channel is now connected to your SOA Journal.\n\n` +
+      `If you trade without journaling, or go past a limit in your risk plan, you'll get a few questions here that evening. Answer them right here and Sean will follow up with you.\n\n` +
+      `Journal: ${APP_URL}` });
+    if (!r.ok) return res.status(400).json({ error: 'Discord would not accept a message on that webhook (' + r.status + (r.detail ? ': ' + r.detail : '') + '). Copy the URL again from the channel.' });
+    await pool.query('UPDATE users SET discord_webhook = $1, discord_linked_at = NOW() WHERE id = $2', [url, u.id]);
+    res.json({ success: true });
+  } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
+});
+
+app.delete('/api/mentor/student/:id/discord', authMiddleware, mentorOnly, async (req, res) => {
+  try {
+    await pool.query("UPDATE users SET discord_webhook = '', discord_linked_at = NULL WHERE id = $1", [req.params.id]);
+    res.json({ success: true });
+  } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
+});
+
+// What tonight's check-in would say for this student, without sending it.
+app.get('/api/mentor/student/:id/discord/preview', authMiddleware, mentorOnly, async (req, res) => {
+  try {
+    const u = (await pool.query('SELECT id, username, first_name, discord_webhook, discord_linked_at FROM users WHERE id = $1', [req.params.id])).rows[0];
+    if (!u) return res.status(404).json({ error: 'Student not found' });
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? req.query.date : etTodayStr();
+    const out = await runNudge(u, date, { send: false });
+    const hist = (await pool.query('SELECT date, kinds, ok FROM discord_nudges WHERE user_id = $1 ORDER BY date DESC LIMIT 10', [u.id])).rows;
+    res.json({ date, preview: out.preview || null, kinds: out.kinds || [], history: hist });
+  } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
+});
+
 app.post('/api/mentor/rollcall', authMiddleware, mentorOnly, async (req, res) => {
   try {
     const out = await postRollCall();
@@ -2025,6 +2211,7 @@ async function start() {
   };
   tryInit(1);
   startRollCall();
+  startNudges();
 }
 
 start();
