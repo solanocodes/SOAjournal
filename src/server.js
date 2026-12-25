@@ -397,9 +397,9 @@ app.post('/api/riskplan', authMiddleware, async (req, res) => {
 app.get('/api/settings', authMiddleware, async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM user_settings WHERE user_id = $1', [req.user.id]);
-    if (!result.rows.length) return res.json({ customFees: {}, walkthroughDone: false, journalCompletions: {} });
+    if (!result.rows.length) return res.json({ customFees: {}, walkthroughDone: false, journalCompletions: {}, tradeTz: '' });
     const s = result.rows[0];
-    res.json({ customFees: s.custom_fees||{}, walkthroughDone: s.walkthrough_done, journalCompletions: s.journal_completions||{} });
+    res.json({ customFees: s.custom_fees||{}, walkthroughDone: s.walkthrough_done, journalCompletions: s.journal_completions||{}, tradeTz: s.trade_tz || '' });
   } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -407,12 +407,13 @@ app.post('/api/settings', authMiddleware, async (req, res) => {
   try {
     const s = req.body;
     await pool.query(
-      `INSERT INTO user_settings (user_id, custom_fees, walkthrough_done, journal_completions)
-       VALUES ($1,$2,$3,$4)
+      `INSERT INTO user_settings (user_id, custom_fees, walkthrough_done, journal_completions, trade_tz)
+       VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (user_id) DO UPDATE SET
          custom_fees=EXCLUDED.custom_fees, walkthrough_done=EXCLUDED.walkthrough_done,
-         journal_completions=EXCLUDED.journal_completions`,
-      [req.user.id, JSON.stringify(s.customFees||{}), s.walkthroughDone||false, JSON.stringify(s.journalCompletions||{})]
+         journal_completions=EXCLUDED.journal_completions, trade_tz=EXCLUDED.trade_tz`,
+      [req.user.id, JSON.stringify(s.customFees||{}), s.walkthroughDone||false, JSON.stringify(s.journalCompletions||{}),
+       /^[A-Za-z_]+\/[A-Za-z_]+$/.test(String(s.tradeTz||'')) ? s.tradeTz : '']
     );
     res.json({ success: true });
   } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
