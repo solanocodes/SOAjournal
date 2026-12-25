@@ -169,6 +169,7 @@ const initDB = async () => {
         walkthrough_done BOOLEAN DEFAULT FALSE,
         journal_completions JSONB DEFAULT '{}'
       );
+      ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS trade_tz VARCHAR(40) DEFAULT '';
 
       -- Coach chat messages
       CREATE TABLE IF NOT EXISTS coach_messages (
