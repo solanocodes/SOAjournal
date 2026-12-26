@@ -863,20 +863,24 @@ async function communityMonth(month) {
     const wins = dec.filter(d => d.pnl > 0).length;
     const dayVals = Object.entries(days);
     const best = dayVals.sort((a, b) => b[1] - a[1])[0];
+    const topTrade = dec.slice().sort((a, b) => b.pnl - a.pnl)[0];
     people.push({ id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username, username: u.username, mentor: !!u.is_mentor,
       net: +net.toFixed(2), trades: dec.length + manual.reduce((a, r) => a + (r.count || 1), 0), wins, decisions: dec.length,
       winRate: dec.length ? +(wins / dec.length * 100).toFixed(1) : null,
       days: dayVals.length, greenDays: dayVals.filter(d => d[1] > 0).length,
-      bestDay: best ? { date: best[0], pnl: +best[1].toFixed(2) } : null });
+      shortName: u.first_name ? u.first_name + (u.last_name ? ' ' + u.last_name[0].toUpperCase() + '.' : '') : u.username,
+      bestDay: best ? { date: best[0], pnl: +best[1].toFixed(2) } : null,
+      bestTrade: topTrade ? { date: topTrade.date, pnl: +topTrade.pnl.toFixed(2), ticker: topTrade.ticker, direction: topTrade.direction, accounts: topTrade.copies.length } : null });
   }
   people.sort((a, b) => b.net - a.net);
   const dec = people.reduce((a, p) => a + p.decisions, 0), wins = people.reduce((a, p) => a + p.wins, 0);
-  const bestDay = people.map(p => p.bestDay && { ...p.bestDay, name: p.name }).filter(Boolean).sort((a, b) => b.pnl - a.pnl)[0] || null;
+  const bestDay = people.map(p => p.bestDay && { ...p.bestDay, name: p.name, shortName: p.shortName }).filter(Boolean).sort((a, b) => b.pnl - a.pnl)[0] || null;
+  const bestTrade = people.map(p => p.bestTrade && { ...p.bestTrade, name: p.name, shortName: p.shortName }).filter(Boolean).sort((a, b) => b.pnl - a.pnl)[0] || null;
   return { month, traders: people.length, green: people.filter(p => p.net > 0).length,
     net: +people.reduce((a, p) => a + p.net, 0).toFixed(2), profit: +people.filter(p => p.net > 0).reduce((a, p) => a + p.net, 0).toFixed(2),
     trades: people.reduce((a, p) => a + p.trades, 0), winRate: dec ? +(wins / dec * 100).toFixed(1) : null,
     tradingDays: people.reduce((a, p) => a + p.days, 0), greenDays: people.reduce((a, p) => a + p.greenDays, 0),
-    bestDay, people };
+    bestDay, bestTrade, people };
 }
 app.get('/api/mentor/community', authMiddleware, mentorOnly, async (req, res) => {
   try {
