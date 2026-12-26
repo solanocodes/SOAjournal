@@ -836,6 +836,58 @@ app.post('/api/mentor/note', authMiddleware, mentorOnly, async (req, res) => {
   } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
 });
 
+// Community snapshot: every trader's month, mentor included. Trading P&L only
+// (net of commissions as imported; prop-firm fees live in the ledger). Copy
+// trades count as one decision with their combined P&L.
+function monthOf(d) { return normDateStr(d).slice(0, 7); }
+async function communityMonth(month) {
+  const [users, tr] = await Promise.all([
+    pool.query('SELECT id, username, first_name, last_name, is_mentor FROM users'),
+    pool.query(`SELECT user_id, date, ticker, direction, pnl, entry_price, exit_price, manual_day, trade_count,
+                       COALESCE(NULLIF(broker_account, ''), account_id::text, '') AS acct, COALESCE(entry_time, '') AS et
+                  FROM trades ORDER BY created_at ASC, id ASC`)
+  ]);
+  const byUser = {};
+  tr.rows.forEach(r => { if (monthOf(r.date) !== month) return; (byUser[r.user_id] = byUser[r.user_id] || []).push(r); });
+  const people = [];
+  for (const u of users.rows) {
+    const rows = byUser[u.id];
+    if (!rows || !rows.length) continue;
+    const mapped = rows.map(r => ({ date: normDateStr(r.date), ticker: r.ticker, direction: r.direction, pnl: parseFloat(r.pnl) || 0,
+      entry: r.entry_price, exit: r.exit_price, acct: r.acct, et: r.et, notes: '', rules_followed: 0, manual: r.manual_day, count: r.trade_count }));
+    const dec = groupCopyTrades(sortTradesChrono(mapped.filter(r => !r.manual)));
+    const manual = mapped.filter(r => r.manual);
+    const days = {};
+    mapped.forEach(r => { days[r.date] = (days[r.date] || 0) + r.pnl; });
+    const net = mapped.reduce((a, r) => a + r.pnl, 0);
+    const wins = dec.filter(d => d.pnl > 0).length;
+    const dayVals = Object.entries(days);
+    const best = dayVals.sort((a, b) => b[1] - a[1])[0];
+    people.push({ id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username, username: u.username, mentor: !!u.is_mentor,
+      net: +net.toFixed(2), trades: dec.length + manual.reduce((a, r) => a + (r.count || 1), 0), wins, decisions: dec.length,
+      winRate: dec.length ? +(wins / dec.length * 100).toFixed(1) : null,
+      days: dayVals.length, greenDays: dayVals.filter(d => d[1] > 0).length,
+      bestDay: best ? { date: best[0], pnl: +best[1].toFixed(2) } : null });
+  }
+  people.sort((a, b) => b.net - a.net);
+  const dec = people.reduce((a, p) => a + p.decisions, 0), wins = people.reduce((a, p) => a + p.wins, 0);
+  const bestDay = people.map(p => p.bestDay && { ...p.bestDay, name: p.name }).filter(Boolean).sort((a, b) => b.pnl - a.pnl)[0] || null;
+  return { month, traders: people.length, green: people.filter(p => p.net > 0).length,
+    net: +people.reduce((a, p) => a + p.net, 0).toFixed(2), profit: +people.filter(p => p.net > 0).reduce((a, p) => a + p.net, 0).toFixed(2),
+    trades: people.reduce((a, p) => a + p.trades, 0), winRate: dec ? +(wins / dec * 100).toFixed(1) : null,
+    tradingDays: people.reduce((a, p) => a + p.days, 0), greenDays: people.reduce((a, p) => a + p.greenDays, 0),
+    bestDay, people };
+}
+app.get('/api/mentor/community', authMiddleware, mentorOnly, async (req, res) => {
+  try {
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : etTodayStr().slice(0, 7);
+    const [y, m] = month.split('-').map(Number);
+    const prevKey = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+    const [cur, prev] = await Promise.all([communityMonth(month), communityMonth(prevKey)]);
+    res.json({ ...cur, prev: { month: prevKey, net: prev.net, traders: prev.traders } });
+  } catch (err) { console.error('API error [' + req.method + ' ' + req.path + ']:', err.message); res.status(500).json({ error: 'Server error' }); }
+});
+
 app.get('/api/mentor/notes/:studentId', authMiddleware, mentorOnly, async (req, res) => {
   try {
     const result = await pool.query(
