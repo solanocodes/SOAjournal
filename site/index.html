@@ -1828,7 +1828,7 @@ function renderCommunity(){
   const delta=d.prev&&d.prev.traders?d.net-d.prev.net:null;
   h+=`<div id="communityCard" class="comm-card"><div class="comm-card-k">SOA COMMUNITY &middot; ${lab.toUpperCase()}</div>
     <div class="comm-card-v" style="color:${col(d.net)}">${money(d.net)}</div>
-    <div class="comm-card-s">net trading P&amp;L across <strong>${d.traders} trader${d.traders!==1?'s':''}</strong> &middot; <strong>${d.green}</strong> finished the month green</div>
+    <div class="comm-card-s">net trading P&amp;L</div>
     <div class="comm-card-grid">
       <div><div class="comm-k">Trades</div><div class="comm-v">${d.trades.toLocaleString()}</div></div>
       <div><div class="comm-k">Win rate</div><div class="comm-v">${d.winRate!=null?d.winRate.toFixed(1)+'%':'–'}</div></div>
