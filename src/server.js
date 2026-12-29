@@ -713,10 +713,13 @@ app.get('/api/mentor/students', authMiddleware, mentorOnly, async (req, res) => 
             SELECT t.date AS d FROM trades t WHERE t.user_id = u.id AND ${JOURNALED_TRADE}
           ) jd) as last_journal_date,
         (SELECT AVG(t.emotion_rating) FROM trades t WHERE t.user_id = u.id) as avg_emotion,
+        (SELECT COALESCE(SUM(t.pnl), 0) FROM trades t WHERE t.user_id = u.id AND LEFT(t.date::text, 7) = $1) as month_pnl,
+        (SELECT COUNT(*) FROM trades t WHERE t.user_id = u.id AND LEFT(t.date::text, 7) = $1) as month_trades,
         COALESCE(u.security_question, '') <> '' AS can_self_recover,
         COALESCE(u.discord_webhook, '') <> '' AS discord_linked,
         (SELECT n.date || ' ' || n.kinds FROM discord_nudges n WHERE n.user_id = u.id AND n.ok ORDER BY n.date DESC LIMIT 1) AS last_nudge
-       FROM users u WHERE u.is_mentor = FALSE ORDER BY u.username`
+       FROM users u WHERE u.is_mentor = FALSE ORDER BY u.username`,
+      [etTodayStr().slice(0, 7)]
     );
     const result = students.rows.map(s => ({
       id: s.id, username: s.username, firstName: s.first_name||'', lastName: s.last_name||'', fullName: s.first_name&&s.last_name?s.first_name+' '+s.last_name:s.username, createdAt: s.created_at,
@@ -724,6 +727,7 @@ app.get('/api/mentor/students', authMiddleware, mentorOnly, async (req, res) => 
       wins: parseInt(s.wins), winRate: s.trade_count > 0 ? (s.wins / s.trade_count * 100) : 0,
       lastTradeDate: s.last_trade_date, lastJournalDate: s.last_journal_date,
       avgEmotion: s.avg_emotion ? parseFloat(s.avg_emotion) : 0,
+      monthPnl: parseFloat(s.month_pnl), monthTrades: parseInt(s.month_trades),
       canSelfRecover: s.can_self_recover,
       discordLinked: !!s.discord_linked, lastNudge: s.last_nudge || ''
     }));
