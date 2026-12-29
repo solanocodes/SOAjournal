@@ -2066,6 +2066,49 @@ function startRollCall() {
 }
 
 // ═══════════════════════════════════
+// ONE-TIME ANNOUNCEMENTS (patch notes)
+// ═══════════════════════════════════
+// Each entry posts once, through the roll call webhook, the first time the
+// server boots with it. The id is claimed in app_state before posting so a
+// restart or a second instance can never post it twice.
+const ANNOUNCEMENTS = [
+  {
+    id: 'delta-gp-stack-2026-12',
+    embed: {
+      title: '🧠 Patch Notes — Delta now knows the GP Stack',
+      description:
+        'Delta was trained on every OTS session from September through December. It now reviews your trades the way Sean does:\n\n' +
+        '• **Grades your setup** by counting the confluences inside your stop (5+ = A+, 4 = A, 3 = B, 2 = C)\n' +
+        '• **Catches the big mistakes**: a missed order block, a stop short of your last confluence, premium entries off a one-candle retest, trading straight into a GP / VWAP / level, re-taking a stack that already played out\n' +
+        '• **Checks the full picture**: 1h trend and CHoCH, the trickle into discount, the canyon to your target, sizing at drawdown ÷ 10, and timing (first 5, Fridays, news)\n' +
+        '• **Grades the decision, not the result**: an A+ loss is still a good trade\n\n' +
+        'Log your trades at https://app.simplyoptionsacademy.com and ask Delta to review them. 📈',
+      color: 0x6fb083,
+      footer: { text: 'SOA Trading Journal · Delta' }
+    }
+  }
+];
+
+async function postAnnouncements() {
+  const hook = process.env.DISCORD_ROLLCALL_WEBHOOK;
+  if (!hook) return;
+  for (const a of ANNOUNCEMENTS) {
+    try {
+      const claimed = await pool.query(
+        "INSERT INTO app_state (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING RETURNING key",
+        ['announce:' + a.id, new Date().toISOString()]);
+      if (!claimed.rowCount) continue; // already posted
+      const r = await fetch(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'Delta', embeds: [a.embed] }) });
+      if (!r.ok) {
+        console.error('Announcement ' + a.id + ': Discord returned ' + r.status);
+        await pool.query('DELETE FROM app_state WHERE key = $1', ['announce:' + a.id]); // retry next boot
+      } else console.log('Announcement posted:', a.id);
+    } catch (e) { console.error('Announcement error:', e.message); }
+  }
+}
+
+// ═══════════════════════════════════
 // 1:1 CHANNEL CHECK-INS
 // ═══════════════════════════════════
 // Each student's 1:1 Discord channel can be linked to their journal by saving a
@@ -2406,6 +2449,7 @@ async function start() {
       await initDB();
       dbReady = true;
       lastInitError = '';
+      postAnnouncements();
       console.log('Database ready' + (initFailures.length ? ' (with ' + initFailures.length + ' failed statement(s) — see /api/health)' : ''));
     } catch (err) {
       lastInitError = err.message;
